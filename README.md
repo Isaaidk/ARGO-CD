@@ -29,10 +29,10 @@ flowchart LR
 `setWeight` configura el porcentaje de Canary. Como esta práctica no instala
 un router de tráfico (Ingress/service mesh), Argo Rollouts aproxima ese peso
 con la proporción de réplicas; cinco réplicas permiten representar 20% por
-pod. El Service estable sigue sirviendo la versión estable y el Service
-`radar-canary-preview` permite validar la nueva versión durante las pausas.
-No se debe interpretar el peso como una distribución exacta de cada solicitud
-HTTP.
+pod. El NodePort `radar` selecciona pods de ambas versiones y balancea según
+esa proporción. `radar-stable` y `radar-canary-preview` permiten probar cada
+versión directamente. La distribución real de solicitudes puede variar
+ligeramente por el balanceador de Kubernetes.
 
 ## Archivos
 
@@ -42,8 +42,9 @@ HTTP.
   con pausas temporizadas de un minuto seguidas de una pausa manual.
 - `k8s/rollout-bluegreen.yml`: Rollout `radar-bluegreen`, que conserva el
   servicio activo en v1 hasta la promoción manual.
-- `k8s/service.yml`: servicios estables y de vista previa para ambas
-  estrategias. El servicio Canary `radar` conserva NodePort 30080.
+- `k8s/service.yml`: servicio de tráfico ponderado, servicios estables y de
+  vista previa para ambas estrategias. El servicio Canary `radar` conserva
+  NodePort 30080.
 - `argocd/application.yml`: aplicación GitOps para la ruta `k8s` de `main`.
   Ignora únicamente el hash de ReplicaSet que el controlador añade a los
   selectores de los Services.
@@ -129,11 +130,13 @@ kubectl get pods,services -n radar -o wide
 kubectl port-forward -n radar svc/radar 8000:80
 ```
 
-Deja el `port-forward` abierto. En VS Code abre **Ports → 8000** para ver la
-versión estable. En otra terminal, expón el Service de vista previa:
+Deja el `port-forward` abierto. En VS Code abre **Ports → 8000** para observar
+las solicitudes distribuidas según el peso Canary. En otras terminales, expón
+los servicios de las versiones individuales:
 
 ```bash
-kubectl port-forward -n radar svc/radar-canary-preview 8001:80
+kubectl port-forward -n radar svc/radar-stable 8001:80
+kubectl port-forward -n radar svc/radar-canary-preview 8002:80
 ```
 
 En `k8s/rollout-canary.yml`, cambia la imagen a
@@ -151,10 +154,10 @@ Observa el avance:
 kubectl argo rollouts get rollout radar -n radar --watch
 ```
 
-En cada pausa manual, valida la vista previa en
-`https://<forwarded-address-del-puerto-8001>/api/info`. El peso progresa en
-20, 40, 60, 80 y 100%; se habilita una ventana de un minuto y luego queda
-esperando promoción manual. Después de validar cada etapa, avanza solo un paso:
+En cada pausa manual, compara v1 en el puerto 8001 con v2 en el puerto 8002.
+El peso progresa en 20, 40, 60, 80 y 100%; se habilita una ventana de un
+minuto y luego queda esperando promoción manual. Después de validar cada
+etapa, avanza solo un paso:
 
 ```bash
 kubectl argo rollouts promote radar -n radar

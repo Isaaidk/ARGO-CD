@@ -18,6 +18,21 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: radar-stable
+  labels:
+    app: radar
+spec:
+  selector:
+    app: radar
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: radar-canary-preview
   labels:
     app: radar

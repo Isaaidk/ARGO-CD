@@ -61,10 +61,11 @@ flowchart LR
 
 La estrategia Canary usa `setWeight` en 20, 40, 60, 80 y 100. En esta práctica
 no se instaló un router de tráfico; por ello Rollouts aproxima el peso usando
-la proporción de pods y el servicio preview permite probar v2 de forma
-directa. El porcentaje no representa un reparto exacto de cada solicitud
-HTTP. Blue/Green expone v2 por un servicio preview y cambia el servicio activo
-solo al aprobar manualmente.
+la proporción de pods y el servicio principal balancea entre esas réplicas.
+Los servicios `radar-stable` y `radar-canary-preview` permiten probar cada
+versión directamente. La distribución de solicitudes puede variar ligeramente
+por el balanceador de Kubernetes. Blue/Green expone v2 por un servicio preview
+y cambia el servicio activo solo al aprobar manualmente.
 
 ## Desarrollo
 
