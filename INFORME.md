@@ -1,141 +1,151 @@
-# Informe: Radar de réplicas con Kubernetes, HPA y Argo CD
+# Informe: Despliegue progresivo con Argo Rollouts
 
-> Completa los campos entre corchetes después de ejecutar la práctica. Inserta
-> las capturas indicadas y evita mostrar contraseñas, tokens u otros secretos.
+> Informe enfocado exclusivamente en el Taller Argo Rollouts. Completa los
+> datos personales e inserta capturas reales en cada marcador. No muestres
+> contraseñas ni tokens.
+
+**Estudiante:** [Nombre y apellido]
+
+**Curso:** [Curso]
+
+**Fecha:** [Fecha]
 
 ## Introducción
 
-Este trabajo despliega una aplicación web pequeña en un clúster local de
-Kubernetes. La aplicación muestra el hostname del pod que atendió la solicitud
-y la versión, lo que permite observar el balanceo entre réplicas. También
-incluye un endpoint de consumo de CPU para demostrar el escalado automático.
-
-**Estudiante:** [Nombre y apellido]  
-**Curso:** [Curso]  
-**Fecha:** [Fecha]
+En este taller se implementó Radar de réplicas en Kubernetes utilizando Argo
+Rollouts para liberar nuevas versiones con menor riesgo. Se configuraron dos
+estrategias: Canary, con etapas de 20% y validación manual, y Blue/Green, que
+mantiene una versión de vista previa separada del servicio activo hasta su
+promoción.
 
 ## Objetivo
 
-Desplegar una aplicación en Kubernetes con `Deployment`, `Service` de tipo
-`NodePort` y `HorizontalPodAutoscaler`; medir el escalado con Metrics Server e
-integrar los manifiestos con Argo CD para demostrar sincronización GitOps y
-`selfHeal`.
+Configurar, ejecutar y validar recursos `Rollout` con imágenes diferenciadas
+v1/v2, pausas, promoción manual y rollback ante una versión no aprobada.
 
 ## Herramientas
 
 | Herramienta | Uso |
 |---|---|
-| Windows 11, PowerShell y Git | Entorno de trabajo y control de versiones |
-| Docker Desktop | Motor de contenedores |
-| Minikube con driver Docker | Clúster local |
-| `kubectl` | Administración del clúster |
-| Docker Hub | Publicación de la imagen `radar-replicas:v1` |
-| Metrics Server | Provisión de métricas de CPU al HPA |
-| Argo CD | Sincronización GitOps desde GitHub |
+| Kubernetes / Minikube | Clúster local para ejecutar las versiones de la aplicación |
+| Docker | Construcción de las imágenes v1 y v2 |
+| Docker Hub | Registro público de las imágenes versionadas |
+| `kubectl` y complemento Argo Rollouts | Observación, promoción y aborto de rollouts |
+| Argo Rollouts | Control de estrategias Canary y Blue/Green |
+| Argo CD y GitHub | Sincronización de los manifiestos desde Git |
 
-**Versiones instaladas:** [Completar con las salidas de `--version`]
+**Versiones:** [Completar con las salidas de los comandos `--version`]
 
-📸 **CAPTURA 1: PowerShell mostrando las versiones de Docker, kubectl y Minikube, y el nodo Minikube en estado Ready.**
+📸 **CAPTURA 1: Versiones de herramientas, nodo Minikube Ready, controlador Argo Rollouts disponible y etiquetas v1/v2 visibles en Docker Hub.**
 
 ## Arquitectura
 
-El navegador accede al Service NodePort, que distribuye solicitudes entre los
-pods. Metrics Server entrega métricas de CPU al HPA, que ajusta las réplicas del
-Deployment. Argo CD observa la ruta `k8s` de la rama `main` y mantiene el clúster
-alineado con Git.
+GitHub contiene los manifiestos que Argo CD sincroniza. El controlador Argo
+Rollouts crea ReplicaSets y actualiza los selectores de servicios para
+mantener activa la versión aprobada o exponer una vista previa.
 
 ```mermaid
 flowchart LR
-  Navegador -->|NodePort 30080| Service[Service radar]
-  Service --> Pod1[Pod 1]
-  Service --> Pod2[Pod 2]
-  Metrics[Metrics Server] --> HPA[HPA CPU 50%]
-  HPA --> Deployment[Deployment 2-5 réplicas]
-  Deployment --> Pod1
-  Deployment --> Pod2
-  GitHub[GitHub: main/k8s] --> ArgoCD[Argo CD]
-  ArgoCD -->|sync y self-heal| Deployment
+  Git[GitHub main/k8s] --> CD[Argo CD]
+  CD --> RC[Rollout Canary]
+  CD --> RG[Rollout Blue/Green]
+  RC --> S[Service estable]
+  RC --> C[Service Canary preview]
+  RG --> A[Service activo]
+  RG --> P[Service preview]
+  S --> Pods[Pods v1/v2]
+  C --> Pods
+  A --> BGPods[Pods Blue/Green]
+  P --> BGPods
 ```
 
-## Desarrollo paso a paso
+La estrategia Canary usa `setWeight` en 20, 40, 60, 80 y 100. En esta práctica
+no se instaló un router de tráfico; por ello Rollouts aproxima el peso usando
+la proporción de pods y el servicio preview permite probar v2 de forma
+directa. El porcentaje no representa un reparto exacto de cada solicitud
+HTTP. Blue/Green expone v2 por un servicio preview y cambia el servicio activo
+solo al aprobar manualmente.
 
-1. **Aplicación:** se implementó en Node.js/Express. La página muestra
-   hostname y versión; `/healthz` sirve para las probes y `/stress` (o `/carga`)
-   genera CPU durante un intervalo acotado.
-2. **Imagen:** se construyó desde `app/Dockerfile` y se publicó en Docker Hub
-   con la etiqueta versionada `v1`.
-3. **Kubernetes:** el Deployment crea dos réplicas con requests/limits, puerto
-   8080 y probes. El Service publica el puerto 30080. El HPA mantiene el
-   objetivo de CPU en 50%, con un mínimo de dos y máximo de cinco pods.
-4. **Metrics Server:** se habilitó el complemento de Minikube para que el HPA
-   recibiera métricas.
-5. **Argo CD:** se instaló en el namespace `argocd`. La `Application` lee
-   `https://github.com/Isaaidk/ARGO-CD.git`, rama `main`, ruta `k8s`, con
-   sincronización automática, poda y self-heal.
+## Desarrollo
 
-**Repositorio:** <https://github.com/Isaaidk/ARGO-CD>  
-**Imagen publicada:** <https://hub.docker.com/r/isaaid/radar-replicas>
+1. Se mantuvo la aplicación Radar, que muestra el hostname del pod, su versión
+   y responde en `/api/info` y `/healthz`.
+2. Se construyeron y publicaron imágenes diferenciadas
+   `isaaid/radar-replicas:v1` y `isaaid/radar-replicas:v2`; el manifiesto
+   asigna `APP_VERSION` para identificar la versión en pantalla.
+3. Se reemplazó el Deployment por el recurso `Rollout` `radar`, con cinco
+   réplicas para representar etapas del 20%. Cada etapa dispone de una pausa
+   temporizada de un minuto y una pausa manual indefinida para validar antes
+   de avanzar.
+4. Se configuró el Rollout `radar-bluegreen`, con `activeService`,
+   `previewService` y `autoPromotionEnabled: false`.
+5. Se configuraron Services separados para estable/preview y activo/preview.
+6. Argo CD sincroniza los manifiestos desde
+   <https://github.com/Isaaidk/ARGO-CD>, rama `main`, ruta `k8s`.
 
-📸 **CAPTURA 2: Página Radar de réplicas mostrando el hostname de un pod y la versión v1.**
+**Commit de los manifiestos:** [Hash y mensaje]
 
-📸 **CAPTURA 3: Salida de `kubectl get deployment,service,hpa,pods -n radar`, con dos pods Ready y el Service NodePort 30080.**
+**Imágenes utilizadas:** [Enlaces a las etiquetas v1 y v2]
 
-## Pruebas
+📸 **CAPTURA 2: Repositorio Docker Hub mostrando las etiquetas públicas v1 y v2 y manifiestos con recursos Rollout, no Deployment.**
 
-### Acceso y balanceo
+## Pruebas y resultados
 
-Se accedió a la aplicación mediante la URL que informó `minikube service
-radar -n radar --url`. Al realizar varias solicitudes, el hostname permite
-identificar cuál de las réplicas respondió.
+### Canary y validación de etapas
 
-**Resultado observado:** [Completar]
+Se inició el Rollout con v1 estable y luego se cambió la imagen a v2. Se
+observaron los pesos configurados y se validó v2 desde `radar-canary-preview`.
+La promoción se ejecutó manualmente con `kubectl argo rollouts promote radar
+-n radar`, avanzando una etapa cada vez.
 
-📸 **CAPTURA 4: Navegador mostrando hostname y versión; opcionalmente, otra respuesta con el hostname de la segunda réplica.**
+**Etapas observadas:** [20%, 40%, 60%, 80%, 100%]
 
-### HPA
+**Versión estable inicial:** [Completar]
 
-Se habilitó Metrics Server y se generó carga sostenida llamando a
-`/stress?seconds=4` desde el pod `load-generator`. Se observaron las métricas y
-el cambio de réplicas con `kubectl get hpa -n radar -w` y
-`kubectl get pods -n radar -w`. Tras detener el generador, el HPA redujo las
-réplicas sin bajar del mínimo configurado.
+**Resultado de las validaciones:** [Completar]
 
-**Réplicas iniciales:** [Completar]  
-**Máximo observado:** [Completar]  
-**Réplicas después de retirar la carga:** [Completar]
+📸 **CAPTURA 3: Rollout Canary en pausa al 20%, terminal mostrando el peso/pausa y preview respondiendo APP_VERSION v2.**
 
-📸 **CAPTURA 5: HPA mostrando uso de CPU por encima del objetivo y aumento del número de réplicas.**
+📸 **CAPTURA 4: Avance manual Canary en etapas posteriores (40%, 60%, 80%); debe verse el comando promote y la revisión de la aplicación.**
 
-📸 **CAPTURA 6: Pods reducidos al mínimo de dos después de detener el generador de carga.**
+📸 **CAPTURA 5: Canary completado al 100%, servicio estable mostrando v2 y Rollout Healthy.**
 
-### Sincronización automática
+### Rollback Canary
 
-Se cambió el valor de `APP_MESSAGE` en `k8s/deployment.yml` y se publicó el
-commit en `main`. Argo CD detectó el cambio y pasó de `OutOfSync` a
-`Synced`/`Healthy`; la página mostró el nuevo mensaje.
+Se simuló un problema al no aprobar la validación de la versión nueva. Se
+abortó la progresión y se revirtió en Git el commit que introdujo v2. Argo CD
+sincronizó la versión anterior; el rollback se hizo desde Git para mantener
+el repositorio como fuente de verdad.
 
-**Commit utilizado:** [Hash y mensaje del commit]  
-**Resultado observado:** [Completar]
+**Problema simulado:** [Describe brevemente el fallo observado]
 
-📸 **CAPTURA 7: Argo CD mostrando la aplicación sincronizada y saludable después del push, junto con el cambio visible en la app.**
+**Commit revertido:** [Hash]
 
-### Self-heal
+**Versión después del rollback:** [Completar]
 
-Se cambió manualmente `APP_MESSAGE` en el Deployment con `kubectl set env`.
-Argo CD detectó el desvío y restauró el valor definido en Git. La configuración
-ignora únicamente `spec.replicas` para que el HPA pueda controlar ese campo; la
-prueba de self-heal se hizo sobre un campo administrado por Git.
+📸 **CAPTURA 6: Aborto del Canary y rollback de Git; Argo CD Synced/Healthy y servicio estable respondiendo v1.**
 
-**Resultado observado:** [Completar]
+### Blue/Green y promoción manual
 
-📸 **CAPTURA 8: Argo CD detectando el cambio manual y volviendo a Synced; terminal que confirma que APP_MESSAGE volvió al valor de Git.**
+Se actualizó el Rollout Blue/Green a v2. La versión v1 siguió disponible por
+el servicio activo mientras v2 se validaba en el servicio preview. Después de
+la aprobación, `kubectl argo rollouts promote radar-bluegreen -n radar`
+cambió el tráfico del servicio activo a v2.
+
+**Versión en preview antes de promover:** [Completar]
+
+**Versión activa después de promover:** [Completar]
+
+📸 **CAPTURA 7: Antes de promover: v1 en servicio activo y v2 en preview; Rollout pausado por autoPromotionEnabled=false.**
+
+📸 **CAPTURA 8: Promoción manual ejecutada y servicio activo mostrando v2.**
 
 ## Conclusiones
 
-[Describe qué aprendiste sobre el balanceo, los recursos requeridos por el HPA,
-Metrics Server, la sincronización GitOps y la diferencia entre la
-autorrecuperación de Kubernetes y el self-heal de Argo CD.]
+[Explica qué aprendiste de las diferencias entre Canary y Blue/Green, de las
+pausas y promociones manuales, de la validación de versiones y de revertir el
+cambio en Git para mantener la coherencia con Argo CD.]
 
-## Link del repositorio
+## Enlace del repositorio
 
 <https://github.com/Isaaidk/ARGO-CD>

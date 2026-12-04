@@ -1,351 +1,217 @@
-# Radar de réplicas: Kubernetes, HPA y Argo CD
+# Taller: Argo Rollouts Canary y Blue/Green
 
-Aplicación web en Node.js/Express que muestra el hostname del pod que respondió,
-la versión desplegada y un mensaje configurable. El endpoint `/stress` (también
-disponible como `/carga`) consume CPU entre 1 y 10 segundos para probar el
-escalado horizontal.
+Este repositorio extiende Radar de réplicas para practicar entregas
+progresivas con Argo Rollouts. Incluye dos recursos `Rollout`: Canary, con
+etapas de 20% y pausas para validación manual, y Blue/Green, con servicio de
+vista previa y promoción manual.
 
-El repositorio contiene la aplicación, su Dockerfile, manifiestos de Kubernetes
-y una `Application` de Argo CD. El repositorio GitHub configurado para GitOps es
-<https://github.com/Isaaidk/ARGO-CD>.
+Repositorio GitOps: <https://github.com/Isaaidk/ARGO-CD>
 
-> **Imagen Docker:** la imagen pública está en
-> <https://hub.docker.com/r/isaaid/radar-replicas> con la etiqueta `v1`. Si tu
-> usuario de Docker Hub es distinto, cambia `isaaid` en
-> `k8s/deployment.yml` por tu usuario antes de aplicar/publicar los manifiestos.
-> La imagen debe ser pública y la etiqueta versionada; no uses `latest`.
+Imágenes públicas: <https://hub.docker.com/r/isaaid/radar-replicas>
 
 ## Arquitectura
 
 ```mermaid
 flowchart LR
-  Browser[ Navegador ] -->|HTTP :30080| Service[ NodePort radar ]
-  Service --> Pod1[ Pod radar 1 ]
-  Service --> Pod2[ Pod radar 2 ]
-  HPA[ HPA CPU 50%, 2-5 ] --> Deployment[ Deployment radar ]
-  Deployment --> Pod1
-  Deployment --> Pod2
-  Metrics[ Metrics Server ] --> HPA
-  GitHub[ GitHub: main / k8s ] --> ArgoCD[ Argo CD ]
-  ArgoCD -->|sync, prune, self-heal| Deployment
+  GitHub[GitHub main/k8s] --> ArgoCD[Argo CD]
+  ArgoCD --> Canary[Rollout radar Canary]
+  ArgoCD --> BG[Rollout radar-bluegreen]
+  Canary --> StableSvc[Service radar estable]
+  Canary --> PreviewSvc[Service radar-canary-preview]
+  BG --> ActiveSvc[Service radar-bluegreen activo]
+  BG --> BGPreview[Service radar-bluegreen-preview]
+  StableSvc --> Pods[Pods v1/v2]
+  PreviewSvc --> Pods
+  ActiveSvc --> BGPods[Pods Blue/Green]
+  BGPreview --> BGPods
 ```
 
-`Service` reparte las solicitudes entre las réplicas. `Metrics Server` entrega
-al HPA el uso de CPU; el HPA ajusta el número de pods del `Deployment`. Argo CD
-compara el clúster con los manifiestos de la rama `main` y sincroniza los
-cambios del repositorio.
+`setWeight` configura el porcentaje de Canary. Como esta práctica no instala
+un router de tráfico (Ingress/service mesh), Argo Rollouts aproxima ese peso
+con la proporción de réplicas; cinco réplicas permiten representar 20% por
+pod. El Service estable sigue sirviendo la versión estable y el Service
+`radar-canary-preview` permite validar la nueva versión durante las pausas.
+No se debe interpretar el peso como una distribución exacta de cada solicitud
+HTTP.
 
 ## Archivos
 
-- `app/server.js`: página con hostname/versión, `/api/info`, comprobación
-  `/healthz` y endpoints de carga `/stress` y `/carga`.
-- `app/Dockerfile`: imagen Node.js con el servidor ejecutándose como usuario no
-  root.
-- `k8s/deployment.yml`: dos réplicas, imagen, puerto, variables, recursos y
-  probes.
-- `k8s/service.yml`: `NodePort` 30080 hacia el puerto HTTP 8080 de los pods.
-- `k8s/hpa.yml`: objetivo de CPU 50%, con entre 2 y 5 réplicas.
-- `argocd/application.yml`: sincronización automática, poda y self-heal desde
-  `main/k8s`.
-- `INFORME.md`: plantilla del informe con marcadores de capturas.
+- `app/`: aplicación Express que muestra hostname y `APP_VERSION`; la página,
+  `/api/info` y `/healthz` sirven para validar cada réplica.
+- `k8s/rollout-canary.yml`: Rollout `radar`, cinco réplicas y pasos de 20%,
+  con pausas temporizadas de un minuto seguidas de una pausa manual.
+- `k8s/rollout-bluegreen.yml`: Rollout `radar-bluegreen`, que conserva el
+  servicio activo en v1 hasta la promoción manual.
+- `k8s/service.yml`: servicios estables y de vista previa para ambas
+  estrategias. El servicio Canary `radar` conserva NodePort 30080.
+- `argocd/application.yml`: aplicación GitOps para la ruta `k8s` de `main`.
+  Ignora únicamente el hash de ReplicaSet que el controlador añade a los
+  selectores de los Services.
+- `INFORME.md`: plantilla del informe de este taller y lista de evidencias.
 
-## Guía completa para Windows 11 / PowerShell
+## Preparación en el entorno de trabajo
 
-Ejecuta los comandos en orden. Los comandos de instalación se ejecutan en
-PowerShell como administrador. Si un instalador solicita reiniciar, reinicia y
-abre una nueva terminal. Los comandos que contienen `$DockerHubUser` requieren
-que pongas tu nombre de usuario de Docker Hub.
+Los siguientes comandos son para la terminal Bash de VS Code/Codespaces, desde
+la raíz del repositorio. Requieren Docker, `kubectl`, Minikube, Git y acceso
+al repositorio Docker Hub `isaaid/radar-replicas`.
 
-### Fase 1 — Instalar herramientas y crear el clúster
+### 1. Construir y publicar v2
 
-Comprueba WSL. Si no está instalado o no utiliza WSL 2:
+La etiqueta v1 ya está publicada. v2 contiene un estilo visual diferente y
+se sirve con `APP_VERSION=v2`; las dos etiquetas son imágenes distintas.
 
-```powershell
-wsl --status
-wsl --install
+```bash
+docker build --label org.opencontainers.image.version=2.0.0 \
+  -t docker.io/isaaid/radar-replicas:v2 ./app
+docker login --username isaaid
+docker push docker.io/isaaid/radar-replicas:v2
+docker manifest inspect docker.io/isaaid/radar-replicas:v2
 ```
 
-Reinicia si Windows lo solicita. Instala Docker Desktop, `kubectl`, Minikube y
-GitHub CLI:
+No escribas contraseñas ni tokens en el repositorio. Si el push devuelve
+`unauthorized`, inicia sesión en Docker Hub con una cuenta autorizada para
+publicar en `isaaid/radar-replicas` y vuelve a ejecutar `docker push`.
 
-```powershell
-winget install --id Docker.DockerDesktop -e --accept-package-agreements --accept-source-agreements
-winget install --id Kubernetes.kubectl -e --accept-package-agreements --accept-source-agreements
-winget install --id Kubernetes.minikube -e --accept-package-agreements --accept-source-agreements
-winget install --id GitHub.cli -e --accept-package-agreements --accept-source-agreements
+### 2. Instalar Argo Rollouts
+
+El controlador crea y mantiene los recursos `Rollout`; el complemento de
+`kubectl` permite observar, promover y abortar rollouts desde la terminal.
+
+```bash
+kubectl create namespace argo-rollouts --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --server-side --force-conflicts -n argo-rollouts \
+  -f https://github.com/argoproj/argo-rollouts/releases/latest/download/install.yaml
+kubectl wait --for=condition=Established --timeout=180s crd/rollouts.argoproj.io
+kubectl rollout status deployment/argo-rollouts -n argo-rollouts --timeout=300s
 ```
 
-Abre Docker Desktop y espera a que el motor esté en ejecución. Usa contenedores
-Linux. Abre una nueva terminal y verifica:
+Instala el complemento en Linux x86_64:
 
-```powershell
-git --version
-gh --version
-docker --version
-docker info --format '{{.OSType}}'
-kubectl version --client=true
-minikube version
+```bash
+mkdir -p "$HOME/.local/bin"
+curl -fL https://github.com/argoproj/argo-rollouts/releases/latest/download/kubectl-argo-rollouts-linux-amd64 \
+  -o "$HOME/.local/bin/kubectl-argo-rollouts"
+chmod +x "$HOME/.local/bin/kubectl-argo-rollouts"
+export PATH="$HOME/.local/bin:$PATH"
+kubectl argo rollouts version
 ```
 
-`docker info` debe mostrar `linux`. Inicia Minikube con el driver Docker y
-comprueba el nodo:
+### 3. Crear los Rollouts y sincronizar GitOps
 
-```powershell
-minikube start --driver=docker
-kubectl config current-context
-kubectl get nodes -o wide
-```
+Publica primero los manifiestos y confirma que v2 se pueda descargar:
 
-El contexto debe ser `minikube` y el nodo debe quedar `Ready`. Elegimos
-Minikube sobre el Kubernetes integrado de Docker Desktop porque permite
-administrar este clúster de forma aislada y habilitar Metrics Server con un
-complemento de Minikube.
-
-### Fase 2 — Construir y publicar la imagen
-
-Estos comandos se ejecutan desde la raíz de este repositorio, donde está la
-carpeta `app`. Inicia sesión en GitHub si aún no lo has hecho:
-
-```powershell
-gh auth login --hostname github.com --git-protocol https --web
-gh repo view Isaaidk/ARGO-CD --json url,isPrivate
-git remote -v
-```
-
-El repositorio de este proyecto ya existe y es público. Para Docker Hub,
-reemplaza el valor de `$DockerHubUser` por tu nombre de usuario. `docker login`
-te pedirá autenticarte; nunca guardes contraseñas ni tokens en los archivos:
-
-```powershell
-$DockerHubUser = "isaaid"
-$Image = "${DockerHubUser}/radar-replicas:v1"
-docker login --username $DockerHubUser
-docker build --tag $Image ./app
-docker push $Image
-```
-
-Verifica la imagen en Docker Hub y que el repositorio de la imagen sea público.
-Si el usuario no es `isaaidk`, actualiza la línea `image` en
-`k8s/deployment.yml` antes de continuar.
-
-Para probar la imagen localmente:
-
-```powershell
-docker run --rm -p 8080:8080 -e APP_VERSION=v1 $Image
-```
-
-Abre <http://localhost:8080> y, en otra terminal, prueba la carga:
-
-```powershell
-Invoke-RestMethod "http://localhost:8080/stress?seconds=2"
-```
-
-Detén el contenedor con `Ctrl+C`.
-
-### Fase 3 — Desplegar los manifiestos
-
-Desde la raíz del repositorio:
-
-```powershell
-kubectl create namespace radar --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f .\k8s\ -n radar
-kubectl -n radar rollout status deployment/radar
-kubectl -n radar get deployment,service,hpa,pods
-kubectl describe service radar -n radar
-```
-
-Para acceder, ejecuta esto en una terminal separada y déjala abierta:
-
-```powershell
-minikube service radar -n radar --url
-```
-
-Abre en el navegador la URL que imprime Minikube. Según el driver, también
-puede estar disponible en <http://localhost:30080>. Repite la carga desde el
-navegador o con `Invoke-RestMethod` para observar que el hostname puede cambiar
-entre solicitudes.
-
-#### Qué hace cada manifiesto
-
-- **Deployment:** mantiene dos pods; el selector y las etiquetas `app: radar`
-  coinciden. `requests` y `limits` reservan y acotan CPU/memoria, condición
-  necesaria para que el HPA calcule la utilización. `containerPort` declara el
-  puerto 8080. Readiness controla cuándo enviar tráfico; liveness reinicia un
-  contenedor que no responde.
-- **Service:** `NodePort` publica el puerto 30080; `port: 80` es el puerto del
-  servicio y `targetPort: http` apunta al puerto nombrado del contenedor. Su
-  selector dirige tráfico solo a los pods `app: radar`.
-- **HPA:** `autoscaling/v2` observa el Deployment `radar` y busca mantener CPU
-  media en 50% de `requests.cpu`; escala entre 2 y 5 pods.
-
-### Fase 4 — Metrics Server y demostración del HPA
-
-En Minikube habilita el complemento y espera a que aparezcan métricas:
-
-```powershell
-minikube addons enable metrics-server
-kubectl -n kube-system get deployment metrics-server
-kubectl top nodes
-kubectl top pods -n radar
-kubectl get hpa -n radar
-```
-
-La primera muestra de métricas puede tardar uno o dos minutos. Para generar
-carga sostenida desde un pod BusyBox:
-
-```powershell
-kubectl run load-generator -n radar --image=busybox:1.36 --restart=Never -- /bin/sh -c 'while true; do wget -q -O- "http://radar:80/stress?seconds=4" >/dev/null; done'
-```
-
-En terminales separadas observa el HPA y los pods:
-
-```powershell
-kubectl get hpa -n radar -w
-kubectl get pods -n radar -w
-```
-
-Espera a que la métrica de CPU supere el 50% y observa el aumento hasta un
-máximo de cinco réplicas. Finaliza la carga y espera que el HPA reduzca el
-número de pods, sin bajar de dos:
-
-```powershell
-kubectl delete pod load-generator -n radar
-kubectl get hpa -n radar -w
-kubectl get pods -n radar -w
-```
-
-### Fase 5 — Instalar Argo CD
-
-Instala Argo CD en el clúster con el manifiesto oficial:
-
-```powershell
-kubectl create namespace argocd
-kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-kubectl wait --for=condition=Established --timeout=120s crd/applications.argoproj.io
-kubectl wait --for=condition=Available --timeout=300s deployment --all -n argocd
-kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=300s
-kubectl get pods -n argocd
-```
-
-Obtén la contraseña inicial de `admin` decodificando base64 en PowerShell:
-
-```powershell
-$EncodedPassword = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"
-[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($EncodedPassword))
-```
-
-Abre un túnel (déjalo ejecutándose) y visita <https://localhost:8080>. Acepta
-la advertencia del certificado local; inicia sesión como `admin` con la
-contraseña obtenida:
-
-```powershell
-kubectl port-forward svc/argocd-server -n argocd 8080:443
-```
-
-Antes de crear la aplicación, asegúrate de que los archivos del repositorio
-estén publicados en la rama `main`. Desde la raíz del repo, si hay cambios sin
-publicar:
-
-```powershell
-git status
-git add app k8s argocd README.md INFORME.md
-git commit -m "Añadir radar de réplicas con HPA y Argo CD"
+```bash
+git add app/server.js k8s argocd/application.yml README.md INFORME.md
+git diff --cached --check
+git commit -m "Preparar taller de Argo Rollouts"
 git push origin main
 ```
 
-Desde PowerShell, aplica la `Application` declarativa:
+Argo CD sincroniza automáticamente `k8s/`. También puede forzarse la
+comparación con:
 
-```powershell
-kubectl apply -f .\argocd\application.yml
-kubectl -n argocd get application radar -w
-```
-
-La política automatizada incluye `prune: true` para quitar recursos que ya no
-están en Git y `selfHeal: true` para corregir cambios manuales en recursos
-gestionados. La excepción `ignoreDifferences` de `spec.replicas` evita que Argo
-CD compita con el HPA por el número de pods; por eso la prueba de self-heal de
-abajo modifica una anotación gestionada, no el número de réplicas.
-
-#### Crear la misma aplicación desde la UI
-
-En la UI de Argo CD selecciona **+ NEW APP** y usa:
-
-- **Application Name:** `radar`; **Project:** `default`.
-- **Sync Policy:** `Automatic`; habilita **Prune Resources** y **Self Heal**.
-- **Repository URL:** `https://github.com/Isaaidk/ARGO-CD.git`.
-- **Revision:** `main`; **Path:** `k8s`.
-- **Cluster URL:** `https://kubernetes.default.svc`; **Namespace:** `radar`.
-- En opciones de sincronización, agrega `CreateNamespace=true`.
-
-Para que el HPA controle réplicas sin conflicto, edita la aplicación como YAML
-en la UI y agrega el bloque `ignoreDifferences` y la opción
-`RespectIgnoreDifferences=true` tal como aparecen en
-`argocd/application.yml`. Usa la opción CLI o la UI para crear la aplicación,
-no ambas a la vez con nombres distintos.
-
-### Fase 6 — Demostración GitOps y self-heal
-
-La `Application` revisa `main/k8s`. Para demostrar sincronización automática,
-edita en `k8s/deployment.yml` el valor de `APP_MESSAGE`, por ejemplo cambia
-el mensaje actual por `Cambio GitOps: Argo CD sincronizó este mensaje.` Luego
-publica el cambio:
-
-```powershell
-git add .\k8s\deployment.yml
-git commit -m "Actualizar mensaje del radar"
-git push origin main
-kubectl -n argocd get application radar -w
-```
-
-En la UI observa el cambio a `OutOfSync` y después `Synced`/`Healthy`. Argo CD
-consulta Git periódicamente, así que el cambio puede tardar unos minutos en
-aparecer. Comprueba el nuevo mensaje en el navegador; el cambio en la plantilla
-del Deployment provoca una actualización de los pods. Si no detecta el nuevo
-commit después de esperar, solicita una actualización de la comparación (esto
-no ejecuta el sync manualmente):
-
-```powershell
+```bash
 kubectl annotate application radar -n argocd argocd.argoproj.io/refresh=hard --overwrite
-```
-
-Para demostrar **self-heal**, modifica en vivo un campo administrado por Git:
-
-```powershell
-kubectl set env deployment/radar -n radar APP_MESSAGE="Cambio manual que no está en Git."
-kubectl -n argocd get application radar -w
-kubectl -n radar rollout status deployment/radar
-```
-
-Argo CD debe detectar la diferencia y restaurar el valor que está en Git. Si la
-detección tarda, usa la anotación de refresh del bloque anterior; `selfHeal`
-seguirá aplicando automáticamente el estado deseado. Verifica el estado y el
-valor restaurado:
-
-```powershell
 kubectl -n argocd get application radar
-kubectl get deployment radar -n radar -o jsonpath="{.spec.template.spec.containers[0].env[1].value}"
+kubectl get rollouts,services -n radar
 ```
 
-El valor debe volver al mensaje declarado en Git. Borrar un pod también hace
-que el Deployment/ReplicaSet lo reponga, pero eso por sí solo demuestra la
-autorreparación de Kubernetes, no el `selfHeal` de Argo CD. No escales
-manualmente el Deployment como prueba: el HPA es propietario del número de
-réplicas y Argo CD está configurado para ignorar ese campo.
+El objetivo es que Argo CD figure `Synced` y el controlador `argo-rollouts`
+esté `Available`.
 
-### Solución de problemas
+### 4. Probar Canary: v1 a v2
 
-- Si `kubectl top` falla, espera uno o dos minutos y revisa
-  `kubectl -n kube-system get pods` y el estado del Deployment `metrics-server`.
-- Si el pod queda en `ImagePullBackOff`, verifica que el repositorio Docker Hub
-  sea público y que `image` en `k8s/deployment.yml` coincida exactamente con la
-  imagen publicada.
-- Si el HPA muestra CPU `<unknown>`, confirma que Metrics Server esté listo y
-  que el Deployment tenga `resources.requests.cpu`.
-- Si Argo CD no puede leer GitHub, verifica que `repoURL` sea público, que
-  `targetRevision` sea `main` y que `path` sea `k8s`.
+Antes del cambio, consulta la versión estable y los servicios:
 
-## Seguridad y credenciales
+```bash
+kubectl argo rollouts get rollout radar -n radar
+kubectl get pods,services -n radar -o wide
+kubectl port-forward -n radar svc/radar 8000:80
+```
 
-No guardes contraseñas ni tokens en el repositorio. Usa `docker login` y el
-flujo de autenticación de `gh` en tu máquina. La UI de Argo CD se expone
-únicamente mediante `port-forward` para esta demostración local.
+Deja el `port-forward` abierto. En VS Code abre **Ports → 8000** para ver la
+versión estable. En otra terminal, expón el Service de vista previa:
+
+```bash
+kubectl port-forward -n radar svc/radar-canary-preview 8001:80
+```
+
+En `k8s/rollout-canary.yml`, cambia la imagen a
+`docker.io/isaaid/radar-replicas:v2` y `APP_VERSION` a `"v2"`. Publica el cambio:
+
+```bash
+git add k8s/rollout-canary.yml
+git commit -m "Iniciar liberación Canary v2"
+git push origin main
+```
+
+Observa el avance:
+
+```bash
+kubectl argo rollouts get rollout radar -n radar --watch
+```
+
+En cada pausa manual, valida la vista previa en
+`https://<forwarded-address-del-puerto-8001>/api/info`. El peso progresa en
+20, 40, 60, 80 y 100%; se habilita una ventana de un minuto y luego queda
+esperando promoción manual. Después de validar cada etapa, avanza solo un paso:
+
+```bash
+kubectl argo rollouts promote radar -n radar
+```
+
+Repite `promote` para cada pausa indefinida. No uses `--full` si necesitas
+mostrar la aprobación manual de cada etapa. Al completar, el Service estable
+`radar` servirá v2.
+
+### 5. Simular un problema y hacer rollback Canary
+
+Durante una pausa, trata la nueva versión como no aprobada (por ejemplo, si
+falla la validación visual o de `/healthz`). Aborta la progresión y revierte
+el commit que cambió el manifiesto. El rollback se hace en Git para que Argo CD
+no deshaga una modificación manual del clúster:
+
+```bash
+kubectl argo rollouts abort radar -n radar
+git revert <hash-del-commit-que-inicio-v2>
+git push origin main
+kubectl annotate application radar -n argocd argocd.argoproj.io/refresh=hard --overwrite
+kubectl argo rollouts get rollout radar -n radar --watch
+```
+
+Confirma que el Service estable vuelva a mostrar v1 y que la revisión de Git
+esté sincronizada.
+
+### 6. Probar Blue/Green y la promoción manual
+
+El Rollout `radar-bluegreen` usa dos servicios: `radar-bluegreen` (activo) y
+`radar-bluegreen-preview` (vista previa). Abre ambos en terminales separadas:
+
+```bash
+kubectl port-forward -n radar svc/radar-bluegreen 8002:80
+kubectl port-forward -n radar svc/radar-bluegreen-preview 8003:80
+```
+
+Cambia la imagen y la variable `APP_VERSION` a v2 en
+`k8s/rollout-bluegreen.yml`, haz commit y push. El preview debe quedar en v2,
+mientras el servicio activo conserva v1. Valida en el puerto 8003 y promueve
+manualmente:
+
+```bash
+kubectl argo rollouts get rollout radar-bluegreen -n radar --watch
+kubectl argo rollouts promote radar-bluegreen -n radar
+```
+
+Después de la promoción, valida v2 por el puerto 8002. Para volver a v1,
+revierte en Git el commit de Blue/Green y espera la sincronización automática.
+
+## Evidencias e informe
+
+Completa los datos personales y agrega las capturas numeradas descritas en
+`INFORME.md`. Antes de entregar, verifica:
+
+```bash
+git status --short
+kubectl -n argocd get application radar
+kubectl get rollouts,services,pods -n radar
+```

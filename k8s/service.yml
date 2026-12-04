@@ -14,3 +14,48 @@ spec:
       targetPort: http
       nodePort: 30080
       protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: radar-canary-preview
+  labels:
+    app: radar
+spec:
+  selector:
+    app: radar
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: radar-bluegreen
+  labels:
+    app: radar-bluegreen
+spec:
+  selector:
+    app: radar-bluegreen
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: radar-bluegreen-preview
+  labels:
+    app: radar-bluegreen
+spec:
+  selector:
+    app: radar-bluegreen
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

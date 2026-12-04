@@ -53,7 +53,7 @@ app.get('/', (_request, response) => {
     main { width: min(680px, calc(100% - 2rem)); padding: 2rem; border: 1px solid #bfdbfe; border-radius: 1rem; background: white; box-shadow: 0 12px 32px #1e3a8a18; }
     h1 { margin-top: 0; color: #1d4ed8; }
     .pod { padding: 1rem; border-radius: .6rem; background: #eff6ff; overflow-wrap: anywhere; }
-    code { color: #1e40af; }
+    code { color: #0f766e; }
     a { color: #1d4ed8; }
   </style>
 </head>

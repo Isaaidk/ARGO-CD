@@ -15,12 +15,11 @@ spec:
     server: https://kubernetes.default.svc
     namespace: radar
   ignoreDifferences:
-    - group: apps
-      kind: Deployment
-      name: radar
+    - group: ""
+      kind: Service
       namespace: radar
       jsonPointers:
-        - /spec/replicas
+        - /spec/selector/rollouts-pod-template-hash
   syncPolicy:
     automated:
       prune: true
