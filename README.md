@@ -149,6 +149,11 @@ kubectl port-forward -n radar svc/radar-stable 8001:80
 kubectl port-forward -n radar svc/radar-canary-preview 8002:80
 ```
 
+En Codespaces, abre cada puerto desde **VS Code → Ports → Open in Browser** y
+usa la dirección reenviada que termina en `-8000.app.github.dev`,
+`-8001.app.github.dev` o `-8002.app.github.dev`; no uses el `localhost` de tu
+computadora para estos puertos remotos.
+
 En `k8s/rollout-canary.yml`, cambia la imagen a
 `docker.io/isaaid/radar-replicas:v2` y `APP_VERSION` a `"v2"`. Publica el cambio:
 
