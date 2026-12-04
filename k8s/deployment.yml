@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: radar
-          image: docker.io/isaaidk/radar-replicas:v1
+          image: docker.io/isaaid/radar-replicas:v1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

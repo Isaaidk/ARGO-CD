@@ -74,7 +74,7 @@ flowchart LR
    sincronización automática, poda y self-heal.
 
 **Repositorio:** <https://github.com/Isaaidk/ARGO-CD>  
-**Imagen publicada:** [URL de la imagen pública en Docker Hub]
+**Imagen publicada:** <https://hub.docker.com/r/isaaid/radar-replicas>
 
 📸 **CAPTURA 2: Página Radar de réplicas mostrando el hostname de un pod y la versión v1.**
 

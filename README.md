@@ -9,9 +9,9 @@ El repositorio contiene la aplicación, su Dockerfile, manifiestos de Kubernetes
 y una `Application` de Argo CD. El repositorio GitHub configurado para GitOps es
 <https://github.com/Isaaidk/ARGO-CD>.
 
-> **Imagen Docker:** el manifiesto trae `docker.io/isaaidk/radar-replicas:v1`
-> como referencia inicial, tomando el nombre del repositorio GitHub. Si tu
-> usuario de Docker Hub es distinto, cambia `isaaidk` en
+> **Imagen Docker:** la imagen pública está en
+> <https://hub.docker.com/r/isaaid/radar-replicas> con la etiqueta `v1`. Si tu
+> usuario de Docker Hub es distinto, cambia `isaaid` en
 > `k8s/deployment.yml` por tu usuario antes de aplicar/publicar los manifiestos.
 > La imagen debe ser pública y la etiqueta versionada; no uses `latest`.
 
@@ -117,7 +117,7 @@ reemplaza el valor de `$DockerHubUser` por tu nombre de usuario. `docker login`
 te pedirá autenticarte; nunca guardes contraseñas ni tokens en los archivos:
 
 ```powershell
-$DockerHubUser = "TU_USUARIO_DOCKERHUB"
+$DockerHubUser = "isaaid"
 $Image = "${DockerHubUser}/radar-replicas:v1"
 docker login --username $DockerHubUser
 docker build --tag $Image ./app
