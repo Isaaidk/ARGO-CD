@@ -25,9 +25,9 @@ spec:
               protocol: TCP
           env:
             - name: APP_VERSION
-              value: "v1"
+              value: "v2"
             - name: APP_MESSAGE
-              value: "Taller Argo Rollouts: estrategia Canary."
+              value: "Taller Argo Rollouts: estrategia Canary. :D"
           resources:
             requests:
               cpu: 100m
