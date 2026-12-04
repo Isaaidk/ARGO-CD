@@ -121,15 +121,14 @@ commit en `main`. Argo CD detectó el cambio y pasó de `OutOfSync` a
 
 ### Self-heal
 
-Se agregó una anotación manual al Deployment con `kubectl patch`. Argo CD
-detectó la diferencia y la quitó para restaurar el estado definido en Git. La
-configuración ignora únicamente `spec.replicas` para que el HPA pueda controlar
-ese campo; la prueba de self-heal se hizo sobre una anotación administrada por
-Git.
+Se cambió manualmente `APP_MESSAGE` en el Deployment con `kubectl set env`.
+Argo CD detectó el desvío y restauró el valor definido en Git. La configuración
+ignora únicamente `spec.replicas` para que el HPA pueda controlar ese campo; la
+prueba de self-heal se hizo sobre un campo administrado por Git.
 
 **Resultado observado:** [Completar]
 
-📸 **CAPTURA 8: Argo CD detectando el cambio manual y volviendo a Synced; terminal que confirma que `manual-edit` ya no aparece en el Deployment.**
+📸 **CAPTURA 8: Argo CD detectando el cambio manual y volviendo a Synced; terminal que confirma que APP_MESSAGE volvió al valor de Git.**
 
 ## Conclusiones
 

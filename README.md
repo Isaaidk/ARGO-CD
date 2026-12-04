@@ -286,8 +286,8 @@ no ambas a la vez con nombres distintos.
 
 La `Application` revisa `main/k8s`. Para demostrar sincronización automática,
 edita en `k8s/deployment.yml` el valor de `APP_MESSAGE`, por ejemplo cambia
-`Versión inicial: descubre qué réplica responde.` por
-`Cambio GitOps: Argo CD sincronizó este mensaje.` Luego publica el cambio:
+el mensaje actual por `Cambio GitOps: Argo CD sincronizó este mensaje.` Luego
+publica el cambio:
 
 ```powershell
 git add .\k8s\deployment.yml
@@ -296,31 +296,40 @@ git push origin main
 kubectl -n argocd get application radar -w
 ```
 
-En la UI observa el cambio a `OutOfSync` y después `Synced`/`Healthy`. Comprueba
-el nuevo mensaje en el navegador; el cambio en la plantilla del Deployment
-provoca una actualización de los pods.
-
-Para demostrar **self-heal**, modifica en vivo una anotación del Deployment:
+En la UI observa el cambio a `OutOfSync` y después `Synced`/`Healthy`. Argo CD
+consulta Git periódicamente, así que el cambio puede tardar unos minutos en
+aparecer. Comprueba el nuevo mensaje en el navegador; el cambio en la plantilla
+del Deployment provoca una actualización de los pods. Si no detecta el nuevo
+commit después de esperar, solicita una actualización de la comparación (esto
+no ejecuta el sync manualmente):
 
 ```powershell
-kubectl patch deployment radar -n radar --type=merge -p '{"metadata":{"annotations":{"demo.manual-edit":"true"}}}'
+kubectl annotate application radar -n argocd argocd.argoproj.io/refresh=hard --overwrite
+```
+
+Para demostrar **self-heal**, modifica en vivo un campo administrado por Git:
+
+```powershell
+kubectl set env deployment/radar -n radar APP_MESSAGE="Cambio manual que no está en Git."
 kubectl -n argocd get application radar -w
+kubectl -n radar rollout status deployment/radar
 ```
 
-Argo CD debe detectar la diferencia y retirar la anotación para devolver el
-recurso al estado de Git. Verifica que `Synced` vuelva a aparecer y que la
-anotación haya desaparecido:
+Argo CD debe detectar la diferencia y restaurar el valor que está en Git. Si la
+detección tarda, usa la anotación de refresh del bloque anterior; `selfHeal`
+seguirá aplicando automáticamente el estado deseado. Verifica el estado y el
+valor restaurado:
 
 ```powershell
-kubectl get deployment radar -n radar -o yaml | Select-String "manual-edit"
+kubectl -n argocd get application radar
+kubectl get deployment radar -n radar -o jsonpath="{.spec.template.spec.containers[0].env[1].value}"
 ```
 
-Una salida vacía para `manual-edit` confirma que se restauró el estado
-declarado. Borrar un pod también hace que el Deployment/ReplicaSet lo reponga,
-pero eso por sí solo demuestra la autorreparación de Kubernetes, no el
-`selfHeal` de Argo CD. No escales manualmente el Deployment como prueba: el HPA
-es propietario del número de réplicas y Argo CD está configurado para ignorar
-ese campo.
+El valor debe volver al mensaje declarado en Git. Borrar un pod también hace
+que el Deployment/ReplicaSet lo reponga, pero eso por sí solo demuestra la
+autorreparación de Kubernetes, no el `selfHeal` de Argo CD. No escales
+manualmente el Deployment como prueba: el HPA es propietario del número de
+réplicas y Argo CD está configurado para ignorar ese campo.
 
 ### Solución de problemas
 
