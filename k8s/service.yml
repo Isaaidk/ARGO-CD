@@ -1,13 +1,13 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: foro
+  name: radar
   labels:
-    app: foro
+    app: radar
 spec:
   type: NodePort
   selector:
-    app: foro
+    app: radar
   ports:
     - name: http
       port: 80

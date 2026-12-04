@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: foro
+  name: radar
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -13,12 +13,12 @@ spec:
     path: k8s
   destination:
     server: https://kubernetes.default.svc
-    namespace: foro
+    namespace: radar
   ignoreDifferences:
     - group: apps
       kind: Deployment
-      name: foro
-      namespace: foro
+      name: radar
+      namespace: radar
       jsonPointers:
         - /spec/replicas
   syncPolicy:

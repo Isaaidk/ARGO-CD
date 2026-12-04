@@ -1,14 +1,14 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: foro
+  name: radar
   labels:
-    app: foro
+    app: radar
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: foro
+    name: radar
   minReplicas: 2
   maxReplicas: 5
   metrics:
