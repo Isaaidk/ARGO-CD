@@ -220,9 +220,10 @@ Instala Argo CD en el clúster con el manifiesto oficial:
 
 ```powershell
 kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 kubectl wait --for=condition=Established --timeout=120s crd/applications.argoproj.io
 kubectl wait --for=condition=Available --timeout=300s deployment --all -n argocd
+kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=300s
 kubectl get pods -n argocd
 ```
 
