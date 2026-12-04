@@ -34,7 +34,8 @@ v1/v2, pausas, promoción manual y rollback ante una versión no aprobada.
 | Argo Rollouts | Control de estrategias Canary y Blue/Green |
 | Argo CD y GitHub | Sincronización de los manifiestos desde Git |
 
-**Versiones:** [Completar con las salidas de los comandos `--version`]
+**Versiones del entorno:** Docker 29.9.2, kubectl 1.37.2, Minikube 1.39.0 y
+complemento Argo Rollouts 1.10.2.
 
 📸 **CAPTURA 1: Versiones de herramientas, nodo Minikube Ready, controlador Argo Rollouts disponible y etiquetas v1/v2 visibles en Docker Hub.**
 
@@ -49,11 +50,13 @@ flowchart LR
   Git[GitHub main/k8s] --> CD[Argo CD]
   CD --> RC[Rollout Canary]
   CD --> RG[Rollout Blue/Green]
-  RC --> S[Service estable]
+  RC --> T[Service radar: peso Canary]
+  RC --> S[Service radar-stable]
   RC --> C[Service Canary preview]
   RG --> A[Service activo]
   RG --> P[Service preview]
-  S --> Pods[Pods v1/v2]
+  T --> Pods[Pods v1/v2]
+  S --> Pods
   C --> Pods
   A --> BGPods[Pods Blue/Green]
   P --> BGPods
@@ -84,9 +87,11 @@ y cambia el servicio activo solo al aprobar manualmente.
 6. Argo CD sincroniza los manifiestos desde
    <https://github.com/Isaaidk/ARGO-CD>, rama `main`, ruta `k8s`.
 
-**Commit de los manifiestos:** [Hash y mensaje]
+**Commit base de los manifiestos:** `dc4bc95` — Implementar taller de Argo Rollouts.
 
-**Imágenes utilizadas:** [Enlaces a las etiquetas v1 y v2]
+**Imágenes utilizadas:** [v1](https://hub.docker.com/r/isaaid/radar-replicas/tags?name=v1)
+y [v2](https://hub.docker.com/r/isaaid/radar-replicas/tags?name=v2).
+Digest de v2: `sha256:85ba334cf4d6bbf60f8dae1aeb2df24029d642c6c17454879c4a17f0923426ba`.
 
 📸 **CAPTURA 2: Repositorio Docker Hub mostrando las etiquetas públicas v1 y v2 y manifiestos con recursos Rollout, no Deployment.**
 
@@ -99,11 +104,13 @@ observaron los pesos configurados y se validó v2 desde `radar-canary-preview`.
 La promoción se ejecutó manualmente con `kubectl argo rollouts promote radar
 -n radar`, avanzando una etapa cada vez.
 
-**Etapas observadas:** [20%, 40%, 60%, 80%, 100%]
+**Etapas observadas:** 20%, 40%, 60%, 80% y 100%.
 
-**Versión estable inicial:** [Completar]
+**Versión estable inicial:** v1.
 
-**Resultado de las validaciones:** [Completar]
+**Resultado de las validaciones:** el preview respondió v2; el servicio
+ponderado mostró ambas versiones (3 respuestas v2 de 20 solicitudes en una
+muestra al 20%). Rollouts mostró 1/5, 2/5, 3/5, 4/5 y 5/5 pods Canary.
 
 📸 **CAPTURA 3: Rollout Canary en pausa al 20%, terminal mostrando el peso/pausa y preview respondiendo APP_VERSION v2.**
 
@@ -118,11 +125,14 @@ abortó la progresión y se revirtió en Git el commit que introdujo v2. Argo CD
 sincronizó la versión anterior; el rollback se hizo desde Git para mantener
 el repositorio como fuente de verdad.
 
-**Problema simulado:** [Describe brevemente el fallo observado]
+**Problema simulado:** se rechazó la versión v2 en la pausa manual al 100%,
+antes de completar su promoción.
 
-**Commit revertido:** [Hash]
+**Commit que inició v2:** `01633b8`. Se abortó el Rollout y el commit
+`dfad900` restauró v1 en Git.
 
-**Versión después del rollback:** [Completar]
+**Versión después del rollback:** v1; Argo CD quedó `Synced/Healthy` y las
+cinco réplicas Canary volvieron a v1.
 
 📸 **CAPTURA 6: Aborto del Canary y rollback de Git; Argo CD Synced/Healthy y servicio estable respondiendo v1.**
 
@@ -133,9 +143,11 @@ el servicio activo mientras v2 se validaba en el servicio preview. Después de
 la aprobación, `kubectl argo rollouts promote radar-bluegreen -n radar`
 cambió el tráfico del servicio activo a v2.
 
-**Versión en preview antes de promover:** [Completar]
+**Versión en preview antes de promover:** v2; el servicio activo conservó v1.
 
-**Versión activa después de promover:** [Completar]
+**Versión activa después de promover:** v2. La demostración se inició en el
+commit `156f43e`; después, el commit `45e49ed` restableció el estado v1 para
+dejar el taller listo para repetirse.
 
 📸 **CAPTURA 7: Antes de promover: v1 en servicio activo y v2 en preview; Rollout pausado por autoPromotionEnabled=false.**
 
@@ -143,9 +155,13 @@ cambió el tráfico del servicio activo a v2.
 
 ## Conclusiones
 
-[Explica qué aprendiste de las diferencias entre Canary y Blue/Green, de las
-pausas y promociones manuales, de la validación de versiones y de revertir el
-cambio en Git para mantener la coherencia con Argo CD.]
+Canary permitió exponer gradualmente la versión nueva, observar su estado en
+pausas temporizadas y decidir manualmente si avanzar. Blue/Green mantuvo v1
+activa mientras v2 se validaba en preview y cambió el servicio activo solo
+después de la aprobación. Las imágenes versionadas hicieron visible qué
+revisión atendía cada solicitud. El aborto y la reversión del manifiesto en
+Git devolvieron la aplicación a v1 y conservaron a Git como fuente de verdad
+para Argo CD.
 
 ## Enlace del repositorio
 

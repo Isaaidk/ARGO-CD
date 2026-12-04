@@ -16,11 +16,13 @@ flowchart LR
   GitHub[GitHub main/k8s] --> ArgoCD[Argo CD]
   ArgoCD --> Canary[Rollout radar Canary]
   ArgoCD --> BG[Rollout radar-bluegreen]
-  Canary --> StableSvc[Service radar estable]
+  Canary --> TrafficSvc[NodePort radar: weighted traffic]
+  Canary --> StableSvc[Service radar-stable]
   Canary --> PreviewSvc[Service radar-canary-preview]
   BG --> ActiveSvc[Service radar-bluegreen activo]
   BG --> BGPreview[Service radar-bluegreen-preview]
-  StableSvc --> Pods[Pods v1/v2]
+  TrafficSvc --> Pods[Pods v1/v2]
+  StableSvc --> Pods
   PreviewSvc --> Pods
   ActiveSvc --> BGPods[Pods Blue/Green]
   BGPreview --> BGPods
@@ -53,8 +55,9 @@ ligeramente por el balanceador de Kubernetes.
 ## Preparación en el entorno de trabajo
 
 Los siguientes comandos son para la terminal Bash de VS Code/Codespaces, desde
-la raíz del repositorio. Requieren Docker, `kubectl`, Minikube, Git y acceso
-al repositorio Docker Hub `isaaid/radar-replicas`.
+la raíz del repositorio. Requieren Docker, `kubectl`, Minikube, Git, Argo CD
+instalado en el taller anterior y acceso al repositorio Docker Hub
+`isaaid/radar-replicas`.
 
 ### 1. Construir y publicar v2
 
@@ -108,8 +111,15 @@ git commit -m "Preparar taller de Argo Rollouts"
 git push origin main
 ```
 
-Argo CD sincroniza automáticamente `k8s/`. También puede forzarse la
-comparación con:
+Actualiza la `Application` para que Argo CD ignore el hash de ReplicaSet que
+Rollouts escribe en los selectores de los Services; este hash lo administra
+el controlador, no Git:
+
+```bash
+kubectl apply -f argocd/application.yml
+```
+
+Argo CD sincroniza automáticamente `k8s/`. También puede forzarse la comparación:
 
 ```bash
 kubectl annotate application radar -n argocd argocd.argoproj.io/refresh=hard --overwrite
@@ -182,7 +192,7 @@ kubectl annotate application radar -n argocd argocd.argoproj.io/refresh=hard --o
 kubectl argo rollouts get rollout radar -n radar --watch
 ```
 
-Confirma que el Service estable vuelva a mostrar v1 y que la revisión de Git
+Confirma que el NodePort `radar` vuelva a mostrar v1 y que la revisión de Git
 esté sincronizada.
 
 ### 6. Probar Blue/Green y la promoción manual
@@ -191,13 +201,13 @@ El Rollout `radar-bluegreen` usa dos servicios: `radar-bluegreen` (activo) y
 `radar-bluegreen-preview` (vista previa). Abre ambos en terminales separadas:
 
 ```bash
-kubectl port-forward -n radar svc/radar-bluegreen 8002:80
-kubectl port-forward -n radar svc/radar-bluegreen-preview 8003:80
+kubectl port-forward -n radar svc/radar-bluegreen 8003:80
+kubectl port-forward -n radar svc/radar-bluegreen-preview 8004:80
 ```
 
 Cambia la imagen y la variable `APP_VERSION` a v2 en
 `k8s/rollout-bluegreen.yml`, haz commit y push. El preview debe quedar en v2,
-mientras el servicio activo conserva v1. Valida en el puerto 8003 y promueve
+mientras el servicio activo conserva v1. Valida en el puerto 8004 y promueve
 manualmente:
 
 ```bash
@@ -205,8 +215,16 @@ kubectl argo rollouts get rollout radar-bluegreen -n radar --watch
 kubectl argo rollouts promote radar-bluegreen -n radar
 ```
 
-Después de la promoción, valida v2 por el puerto 8002. Para volver a v1,
-revierte en Git el commit de Blue/Green y espera la sincronización automática.
+Después de la promoción, valida v2 por el puerto 8003. Para volver a v1,
+revierte en Git el commit de Blue/Green, espera que v1 aparezca en preview y
+promuévelo manualmente; `autoPromotionEnabled: false` también aplica al
+rollback:
+
+```bash
+git revert <hash-del-commit-que-inicio-bluegreen-v2>
+git push origin main
+kubectl argo rollouts promote radar-bluegreen -n radar
+```
 
 ## Evidencias e informe
 
