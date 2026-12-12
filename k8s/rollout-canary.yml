@@ -59,22 +59,7 @@ spec:
       maxUnavailable: 0
       steps:
         - setWeight: 20
-        - pause:
-            duration: 1m
-        - pause: {}
         - setWeight: 40
-        - pause:
-            duration: 1m
-        - pause: {}
         - setWeight: 60
-        - pause:
-            duration: 1m
-        - pause: {}
         - setWeight: 80
-        - pause:
-            duration: 1m
-        - pause: {}
         - setWeight: 100
-        - pause:
-            duration: 1m
-        - pause: {}

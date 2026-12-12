@@ -1,9 +1,9 @@
 # Taller: Argo Rollouts Canary y Blue/Green
 
 Este repositorio extiende Radar de réplicas para practicar entregas
-progresivas con Argo Rollouts. Incluye dos recursos `Rollout`: Canary, con
-etapas de 20% y pausas para validación manual, y Blue/Green, con servicio de
-vista previa y promoción manual.
+progresivas con Argo Rollouts. Incluye dos recursos `Rollout`: Canary, que
+avanza automáticamente por etapas de 20%, y Blue/Green, que promueve
+automáticamente cuando la nueva versión está lista.
 
 Repositorio GitOps: <https://github.com/Isaaidk/ARGO-CD>
 
@@ -45,15 +45,14 @@ ligeramente por el balanceador de Kubernetes.
   contenido de muestra: no ingreses datos reales ni identificables de pacientes.
   `APP_VERSION=v1` muestra la experiencia base; `APP_VERSION=v2` activa un tema
   actualizado y la función de guardar debates durante la sesión. La página
-  compara Canary (tráfico gradual) y Blue/Green (preview y promoción manual)
+  compara Canary (tráfico gradual) y Blue/Green (preview y promoción automática)
   con las versiones activas de sus Services.
 - `scripts/demo-argo-rollouts.sh`: asistente interactivo para levantar la
-  demostración en Minikube y ejecutar las promociones, pausas, abortos y
-  reversiones desde la terminal.
-- `k8s/rollout-canary.yml`: Rollout `radar`, cinco réplicas y pasos de 20%,
-  con pausas temporizadas de un minuto seguidas de una pausa manual.
-- `k8s/rollout-bluegreen.yml`: Rollout `radar-bluegreen`, que conserva el
-  servicio activo en v1 hasta la promoción manual.
+  demostración en Minikube y cambiar o revertir versiones sin pausas manuales.
+- `k8s/rollout-canary.yml`: Rollout `radar`, cinco réplicas y pasos automáticos
+  de 20%.
+- `k8s/rollout-bluegreen.yml`: Rollout `radar-bluegreen` con promoción
+  automática al estar lista la nueva versión.
 - `k8s/service.yml`: servicio de tráfico ponderado, servicios estables y de
   vista previa para ambas estrategias. El servicio Canary `radar` conserva
   NodePort 30080.
@@ -62,7 +61,7 @@ ligeramente por el balanceador de Kubernetes.
   selectores de los Services.
 - `INFORME.md`: plantilla del informe de este taller y lista de evidencias.
 
-## Demo guiada con Enter
+## Demo local de Argo Rollouts
 
 Para una demostración local aislada, ejecuta desde la raíz del repositorio:
 
@@ -70,9 +69,15 @@ Para una demostración local aislada, ejecuta desde la raíz del repositorio:
 bash scripts/demo-argo-rollouts.sh
 ```
 
+Agrega `--yes` para omitir las confirmaciones de preparación:
+
+```bash
+bash scripts/demo-argo-rollouts.sh --yes
+```
+
 Requiere Docker en ejecución, Minikube, `kubectl` y `curl`. El asistente
-pregunta antes de cada paso: inicia Minikube si hace falta, instala Argo
-Rollouts y su complemento, construye las etiquetas locales `v1` y `v2`, y
+inicia Minikube si hace falta, instala Argo Rollouts y su complemento,
+construye las etiquetas locales `v1` y `v2`, y
 aplica los manifiestos en el namespace `radar-demo` (personalizable con
 `ROLLOUTS_NAMESPACE`). Las etiquetas locales se construyen desde el mismo
 código; `APP_VERSION` selecciona la experiencia v1 o v2 para distinguir cada
@@ -80,19 +85,31 @@ revisión durante la demo. No publica
 imágenes, no crea commits y no modifica la aplicación de Argo CD del namespace
 `radar`.
 
+Al volver a ejecutar el script, este recrea los Pods existentes para que
+carguen las imágenes locales recién construidas, incluso si las etiquetas
+`v1` y `v2` no cambiaron.
+
 El overlay de esta demo convierte `radar` en `ClusterIP` (evita el NodePort
 30080 que ya usa el despliegue GitOps) y reduce las solicitudes de CPU de los
 Rollouts para que las cinco réplicas Canary quepan en Minikube.
 
-Al terminar la preparación, el menú permite iniciar y promover cada estrategia,
-avanzar Canary paso a paso o con `--full`, abortar y restaurar revisiones.
-Para presentar Blue/Green de principio a fin, elige la opción `12`: el script
-deja v1 activa, despliega v2 en preview, espera a que responda, promueve v2 y
-después vuelve a v1 mediante otra preview y promoción. Pulsa Enter en cada
-pausa para que se puedan comparar las versiones en el navegador. Para Canary,
-usa `2` para lanzar v2, abre el preview en 8002 y promueve una etapa con `3`
-(o completa el despliegue con `4`); `5` aborta y `6` restaura v1.
-Mantiene abiertos los cinco Services en los puertos 8000–8004, el panel web en
+Al terminar la preparación, los dos servicios Blue/Green (8003 y 8004) empiezan
+en v1 verde. No hay pausas manuales: Canary avanza automáticamente por sus
+pesos y Blue/Green promueve automáticamente cuando v2 está lista. Usa `2` para
+cambiar Canary a v2 y `3` para volver a v1. Para Blue/Green, `6` cambia activo
+y preview a v2 morada, y `7` los devuelve a v1 verde. `8` muestra las versiones
+actuales; `10` ejecuta la demostración automática v1 → v2 → rollback v1.
+Para mostrar un fallo controlado, usa `11` (Canary) o `12` (Blue/Green): v2
+usa intencionalmente un endpoint de readiness inexistente. Los Pods candidatos
+quedan NotReady y, tras unos 20 segundos, el Rollout pasa a `Degraded`; el
+script muestra el estado y los eventos de los Pods. Después usa `3` o `7` para
+restaurar v1 y `/healthz`. Durante la simulación, el preview afectado puede no
+responder; es el fallo esperado.
+Las transiciones siguen ocurriendo en el clúster mientras el script espera a
+que cada Rollout quede Healthy.
+Configura `DEMO_OBSERVE_SECONDS=0` antes de ejecutar el script para omitir la
+cuenta regresiva. Mantiene abiertos los cinco Services en los puertos 8000–8004,
+el panel web en
 `http://localhost:8000` y el Dashboard oficial de Argo Rollouts en
 `http://localhost:3100/rollouts`; pulsa `0` para cerrar los port-forward. En Codespaces,
 abre los puertos 8000–8004 y 3100 en la pestaña **Ports**.
@@ -104,13 +121,16 @@ abre los puertos 8000–8004 y 3100 en la pestaña **Ports**.
 | `8002` | Vista previa Canary |
 | `8003` | Servicio activo Blue/Green |
 | `8004` | Vista previa Blue/Green |
-| `3100` | Dashboard oficial de Argo Rollouts: estado, pasos y pausas |
+| `3100` | Dashboard oficial de Argo Rollouts: estado y avance automático |
 
 El panel web muestra la respuesta de cada servicio: `radar` (tráfico Canary),
 `radar-stable`, `radar-canary-preview`, `radar-bluegreen` (activo) y
 `radar-bluegreen-preview`. Cada tarjeta indica estrategia, función, versión,
 pod y comando `port-forward`. El Dashboard de Rollouts expone además el estado
-del rollout, los pasos, las pausas y las promociones.
+y el avance automático de los Rollouts.
+El asistente reconecta los `port-forward` cuando se reemplaza un Pod. Después
+de cada cambio Blue/Green también renueva 8003 y 8004 para que sigan al Pod
+actual: `kubectl port-forward` permanece ligado al Pod que eligió al iniciar.
 
 La demo aplica los Rollouts directamente con `kubectl` en `radar-demo`. Si
 Argo CD ya gestiona esos mismos recursos, no uses el mismo namespace: la
@@ -228,30 +248,20 @@ git commit -m "Iniciar liberación Canary v2"
 git push origin main
 ```
 
-Observa el avance:
+Observa el avance automático:
 
 ```bash
 kubectl argo rollouts get rollout radar -n radar --watch
 ```
 
-En cada pausa manual, compara v1 en el puerto 8001 con v2 en el puerto 8002.
-El peso progresa en 20, 40, 60, 80 y 100%; se habilita una ventana de un
-minuto y luego queda esperando promoción manual. Después de validar cada
-etapa, avanza solo un paso:
-
-```bash
-kubectl argo rollouts promote radar -n radar
-```
-
-Repite `promote` para cada pausa indefinida. No uses `--full` si necesitas
-mostrar la aprobación manual de cada etapa. Al completar, el Service estable
-`radar` servirá v2.
+El peso progresa automáticamente en 20, 40, 60, 80 y 100%, sin pausas
+configuradas. Mientras avanza, compara la versión estable en el puerto 8001
+con la candidata en el 8002. Al completar, el Service estable `radar` sirve v2.
 
 ### 5. Simular un problema y hacer rollback Canary
 
-Durante una pausa, trata la nueva versión como no aprobada (por ejemplo, si
-falla la validación visual o de `/healthz`). Aborta la progresión y revierte
-el commit que cambió el manifiesto. El rollback se hace en Git para que Argo CD
+Si la nueva versión falla la validación visual o de `/healthz`, revierte el
+commit que cambió el manifiesto. El rollback se hace en Git para que Argo CD
 no deshaga una modificación manual del clúster:
 
 ```bash
@@ -265,7 +275,7 @@ kubectl argo rollouts get rollout radar -n radar --watch
 Confirma que el NodePort `radar` vuelva a mostrar v1 y que la revisión de Git
 esté sincronizada.
 
-### 6. Probar Blue/Green y la promoción manual
+### 6. Probar Blue/Green con promoción automática
 
 El Rollout `radar-bluegreen` usa dos servicios: `radar-bluegreen` (activo) y
 `radar-bluegreen-preview` (vista previa). Abre ambos en terminales separadas:
@@ -276,24 +286,21 @@ kubectl port-forward -n radar svc/radar-bluegreen-preview 8004:80
 ```
 
 Cambia la imagen y la variable `APP_VERSION` a v2 en
-`k8s/rollout-bluegreen.yml`, haz commit y push. El preview debe quedar en v2,
-mientras el servicio activo conserva v1. Valida en el puerto 8004 y promueve
-manualmente:
+`k8s/rollout-bluegreen.yml`, haz commit y push. El Rollout actualiza el preview
+y, cuando sus Pods están listos, promueve automáticamente la versión nueva al
+activo. Los puertos 8003 y 8004 empiezan en v1; al quedar Healthy, ambos sirven
+v2:
 
 ```bash
 kubectl argo rollouts get rollout radar-bluegreen -n radar --watch
-kubectl argo rollouts promote radar-bluegreen -n radar
 ```
 
-Después de la promoción, valida v2 por el puerto 8003. Para volver a v1,
-revierte en Git el commit de Blue/Green, espera que v1 aparezca en preview y
-promuévelo manualmente; `autoPromotionEnabled: false` también aplica al
-rollback:
+Para volver a v1, revierte en Git el commit de Blue/Green. El rollback también
+se promueve automáticamente:
 
 ```bash
 git revert <hash-del-commit-que-inicio-bluegreen-v2>
 git push origin main
-kubectl argo rollouts promote radar-bluegreen -n radar
 ```
 
 ## Evidencias e informe

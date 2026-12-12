@@ -55,6 +55,6 @@ spec:
     blueGreen:
       activeService: radar-bluegreen
       previewService: radar-bluegreen-preview
-      autoPromotionEnabled: false
+      autoPromotionEnabled: true
       previewReplicaCount: 2
       scaleDownDelaySeconds: 30

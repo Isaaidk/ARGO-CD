@@ -9,6 +9,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY server.js ./
+COPY release.js ./
 COPY public ./public
 
 USER node

@@ -5,7 +5,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAMESPACE="${ROLLOUTS_NAMESPACE:-radar-demo}"
 PORT_FORWARD_PIDS=()
+PORT_FORWARD_SERVICES=()
+PORT_FORWARD_PORTS=()
 DASHBOARD_PID=""
+AUTO_CONFIRM=false
 
 cleanup() {
   for pid in "${PORT_FORWARD_PIDS[@]}" "$DASHBOARD_PID"; do
@@ -38,7 +41,11 @@ pause_for_enter() {
 run_step() {
   local description="$1"
   shift
-  pause_for_enter "$description"
+  if [[ "$AUTO_CONFIRM" == true ]]; then
+    printf '\n%s\n' "$description"
+  else
+    pause_for_enter "$description"
+  fi
   if [[ "$1" == "minikube" ]]; then
     printf '+'
     printf ' %q' "$@"
@@ -99,12 +106,19 @@ build_demo_images() {
 apply_demo_manifests() {
   printf '+ kubectl create namespace %s --dry-run=client -o yaml | kubectl apply -f -\n' "$NAMESPACE"
   printf '+ kubectl kustomize --load-restrictor=LoadRestrictionsNone %s/k8s/demo | kubectl apply -n %s -f -\n' "$ROOT" "$NAMESPACE"
-  printf '+ Esperar al menos un pod Ready de cada Rollout; la promoción manual queda pausada.\n'
+  printf '+ Recrear los Pods existentes para que usen las imágenes v1/v2 recién construidas.\n'
+  printf '+ Esperar ambos Rollouts Healthy en v1; Canary y Blue/Green se promueven automáticamente.\n'
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
   kubectl kustomize --load-restrictor=LoadRestrictionsNone "$ROOT/k8s/demo" \
     | kubectl apply -n "$NAMESPACE" -f -
+  resume_if_legacy_paused radar
+  resume_if_legacy_paused radar-bluegreen
+  kubectl delete pods -n "$NAMESPACE" -l app=radar --ignore-not-found=true --wait=true
+  kubectl delete pods -n "$NAMESPACE" -l app=radar-bluegreen --ignore-not-found=true --wait=true
   wait_for_ready_pod radar
   wait_for_ready_pod radar-bluegreen
+  wait_for_rollout_healthy radar
+  wait_for_rollout_healthy radar-bluegreen
 }
 
 wait_for_url() {
@@ -119,6 +133,105 @@ wait_for_url() {
   done
   printf 'No respondió %s en %s después de 30 segundos.\n' "$description" "$url" >&2
   return 1
+}
+
+verify_bluegreen_version() {
+  local expected_version="$1"
+  local port info
+  for port in 8003 8004; do
+    info="$(curl --fail --silent "http://127.0.0.1:$port/api/info")"
+    if ! grep -Fq "\"version\":\"$expected_version\"" <<<"$info"; then
+      printf 'El puerto %s no sirve %s como se esperaba: %s\n' \
+        "$port" "$expected_version" "$info" >&2
+      return 1
+    fi
+  done
+  printf 'Versiones verificadas: 8003 y 8004 sirven %s.\n' "$expected_version"
+}
+
+verify_canary_version() {
+  local expected_version="$1"
+  local port info
+  for port in 8000 8001 8002; do
+    info="$(curl --fail --silent "http://127.0.0.1:$port/api/info")"
+    if ! grep -Fq "\"version\":\"$expected_version\"" <<<"$info"; then
+      printf 'El puerto %s no sirve %s como se esperaba: %s\n' \
+        "$port" "$expected_version" "$info" >&2
+      return 1
+    fi
+  done
+  printf 'Versiones verificadas: 8000, 8001 y 8002 sirven %s.\n' "$expected_version"
+}
+
+port_forward_supervisor() {
+  local service="$1"
+  local port="$2"
+  local forward_pid=""
+  local log_file
+  log_file="$(mktemp)"
+  trap 'if [[ -n "$forward_pid" ]]; then kill "$forward_pid" 2>/dev/null || true; wait "$forward_pid" 2>/dev/null || true; fi; rm -f "$log_file"' EXIT
+  trap 'exit 0' INT TERM
+
+  while true; do
+    : >"$log_file"
+    kubectl port-forward -n "$NAMESPACE" "svc/$service" "$port:80" \
+      >/dev/null 2>"$log_file" &
+    forward_pid="$!"
+    wait "$forward_pid" || true
+    forward_pid=""
+    if grep -Eq 'lost connection to pod|network namespace .* is closed|connection reset by peer|pod is not running|no pods available' "$log_file"; then
+      printf 'El Pod de %s cambió o aún no está listo; reconectando el puerto %s...\n' \
+        "$service" "$port" >&2
+    elif [[ -s "$log_file" ]]; then
+      cat "$log_file" >&2
+      printf 'El port-forward de %s terminó; reintentando...\n' "$port" >&2
+    else
+      printf 'El port-forward de %s terminó; reintentando...\n' "$port" >&2
+    fi
+    sleep 1
+  done
+}
+
+refresh_canary_port_forwards() {
+  local index service port pid
+  for index in "${!PORT_FORWARD_SERVICES[@]}"; do
+    service="${PORT_FORWARD_SERVICES[$index]}"
+    case "$service" in
+      radar|radar-stable|radar-canary-preview)
+        port="${PORT_FORWARD_PORTS[$index]}"
+        pid="${PORT_FORWARD_PIDS[$index]}"
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        printf 'Reconectando el puerto %s al Pod Canary actual...\n' "$port"
+        port_forward_supervisor "$service" "$port" &
+        PORT_FORWARD_PIDS[$index]=$!
+        ;;
+    esac
+  done
+  for port in 8000 8001 8002; do
+    wait_for_url "http://127.0.0.1:$port/healthz" "el servicio Canary del puerto $port"
+  done
+}
+
+refresh_bluegreen_port_forwards() {
+  local index service port pid
+  for index in "${!PORT_FORWARD_SERVICES[@]}"; do
+    service="${PORT_FORWARD_SERVICES[$index]}"
+    case "$service" in
+      radar-bluegreen|radar-bluegreen-preview)
+        port="${PORT_FORWARD_PORTS[$index]}"
+        pid="${PORT_FORWARD_PIDS[$index]}"
+        # port-forward stays attached to its original pod after a Service cutover.
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        printf 'Reconectando el puerto %s al Pod Blue/Green actual...\n' "$port"
+        port_forward_supervisor "$service" "$port" &
+        PORT_FORWARD_PIDS[$index]=$!
+        ;;
+    esac
+  done
+  wait_for_url http://127.0.0.1:8003/healthz 'el servicio activo Blue/Green'
+  wait_for_url http://127.0.0.1:8004/healthz 'el preview Blue/Green'
 }
 
 wait_for_ready_pod() {
@@ -147,17 +260,25 @@ start_views() {
       radar-bluegreen-preview) port=8004 ;;
     esac
     printf '+ kubectl port-forward -n %s svc/%s %s:80\n' "$NAMESPACE" "$service" "$port"
-    kubectl port-forward -n "$NAMESPACE" "svc/$service" "$port:80" &
+    port_forward_supervisor "$service" "$port" &
     PORT_FORWARD_PIDS+=("$!")
+    PORT_FORWARD_SERVICES+=("$service")
+    PORT_FORWARD_PORTS+=("$port")
   done
-  printf '+ kubectl argo rollouts dashboard -n %s --port 3100\n' "$NAMESPACE"
-  kubectl argo rollouts dashboard -n "$NAMESPACE" --port 3100 &
-  DASHBOARD_PID=$!
+  if curl --silent --fail --max-time 2 http://127.0.0.1:3100/rollouts >/dev/null; then
+    printf 'Dashboard ya disponible en 3100; se reutilizará.\n'
+  else
+    printf '+ kubectl argo rollouts dashboard -n %s --port 3100\n' "$NAMESPACE"
+    kubectl argo rollouts dashboard -n "$NAMESPACE" --port 3100 >/dev/null &
+    DASHBOARD_PID=$!
+  fi
 
   for port in 8000 8001 8002 8003 8004; do
     wait_for_url "http://127.0.0.1:$port/healthz" "el Service en el puerto $port"
   done
-  wait_for_url http://127.0.0.1:3100/ 'el Dashboard de Argo Rollouts'
+  wait_for_url http://127.0.0.1:3100/rollouts 'el Dashboard de Argo Rollouts'
+  verify_canary_version v1
+  verify_bluegreen_version v1
 
   printf '\nPuerto | Qué muestra\n'
   printf '8000   | Panel con el estado de los cinco servicios y el tráfico Canary\n'
@@ -165,7 +286,7 @@ start_views() {
   printf '8002   | Vista previa Canary\n'
   printf '8003   | Servicio activo Blue/Green\n'
   printf '8004   | Vista previa Blue/Green\n'
-  printf '3100   | Dashboard oficial de Argo Rollouts: estado, pasos y pausas\n'
+  printf '3100   | Dashboard oficial de Argo Rollouts: estado y avance automático\n'
   printf 'Dashboard: http://localhost:3100/rollouts\n'
   printf 'En Codespaces, abre los puertos 8000–8004 y 3100 desde la pestaña Ports.\n'
 }
@@ -175,33 +296,105 @@ patch_version() {
   local version="$2"
   kubectl patch rollout "$rollout" -n "$NAMESPACE" --type=json --patch="[
     {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"docker.io/isaaid/radar-replicas:$version\"},
-    {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"$version\"}
+    {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"$version\"},
+    {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/healthz\"},
+    {\"op\":\"add\",\"path\":\"/spec/progressDeadlineSeconds\",\"value\":600}
   ]"
 }
 
-wait_for_service_version() {
-  local port="$1"
-  local expected_version="$2"
-  local description="$3"
+simulate_readiness_failure() {
+  local rollout="$1"
+  local phase=""
   local attempt
-  for ((attempt = 0; attempt < 300; attempt++)); do
-    if curl --silent --fail "http://127.0.0.1:$port/api/info" \
-      | grep -Fq "\"version\":\"$expected_version\""; then
-      return 0
+  local rollback_option=3
+  if [[ "$rollout" == "radar-bluegreen" ]]; then
+    rollback_option=7
+  fi
+  kubectl patch rollout "$rollout" -n "$NAMESPACE" --type=json --patch='[
+    {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"docker.io/isaaid/radar-replicas:v2"},
+    {"op":"replace","path":"/spec/template/spec/containers/0/env/0/value","value":"v2"},
+    {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/demo-intentional-readiness-failure"},
+    {"op":"add","path":"/spec/progressDeadlineSeconds","value":20}
+  ]'
+  printf 'Fallo simulado: v2 no supera readiness porque el endpoint de prueba devuelve 404.\n'
+  printf 'Esperando a que Argo Rollouts informe Degraded (máximo 60 segundos)...\n'
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if ! phase="$(kubectl get rollout "$rollout" -n "$NAMESPACE" -o jsonpath='{.status.phase}')"; then
+      return 1
+    fi
+    if [[ "$phase" == "Degraded" ]]; then
+      break
     fi
     sleep 1
   done
-  printf 'El servicio %s no mostró %s en el puerto %s después de 300 segundos.\n' \
-    "$description" "$expected_version" "$port" >&2
-  return 1
+  if [[ "$phase" != "Degraded" ]]; then
+    printf 'El estado actual es %s; se muestran Pods y eventos para revisar el fallo.\n' "${phase:-desconocido}" >&2
+  fi
+  kubectl get pods -n "$NAMESPACE" -l "app=$rollout" -o wide
+  kubectl describe pods -n "$NAMESPACE" -l "app=$rollout"
+  kubectl argo rollouts get rollout "$rollout" -n "$NAMESPACE"
+  printf 'Usa %s para restaurar v1 y /healthz.\n' "$rollback_option"
+}
+
+wait_for_rollout_healthy() {
+  local rollout="$1"
+  printf 'Esperando que %s termine automáticamente y quede Healthy...\n' "$rollout"
+  kubectl argo rollouts status "$rollout" -n "$NAMESPACE" --timeout=300s
+}
+
+resume_if_legacy_paused() {
+  local rollout="$1"
+  local phase
+  phase="$(kubectl get rollout "$rollout" -n "$NAMESPACE" -o jsonpath='{.status.phase}')"
+  if [[ "$phase" == "Paused" ]]; then
+    printf 'Reanudando el rollout %s que quedó pausado por la configuración anterior...\n' "$rollout"
+    kubectl argo rollouts promote "$rollout" -n "$NAMESPACE" --full
+  fi
+}
+
+countdown_before_transition() {
+  local description="$1"
+  local seconds="${DEMO_OBSERVE_SECONDS:-6}"
+  local remaining
+  if [[ ! "$seconds" =~ ^[0-9]+$ ]]; then
+    printf 'DEMO_OBSERVE_SECONDS debe ser un entero no negativo.\n' >&2
+    return 1
+  fi
+
+  printf '\n%s\n' "$description"
+  for ((remaining = seconds; remaining > 0; remaining--)); do
+    printf 'Continuando automáticamente en %s s...\r' "$remaining"
+    sleep 1
+  done
+  printf '\n'
 }
 
 show_bluegreen_demo_status() {
   printf '\nBlue/Green activo (puerto 8003): '
   curl --fail --silent http://127.0.0.1:8003/api/info
-  printf 'Blue/Green preview (puerto 8004): '
+  printf '\nBlue/Green preview (puerto 8004): '
   curl --fail --silent http://127.0.0.1:8004/api/info
+  printf '\n'
   kubectl argo rollouts get rollout radar-bluegreen -n "$NAMESPACE"
+}
+
+rollback_bluegreen() {
+  printf 'Preparando rollback Blue/Green a v1...\n'
+  patch_version radar-bluegreen v1
+  wait_for_rollout_healthy radar-bluegreen
+  refresh_bluegreen_port_forwards
+  verify_bluegreen_version v1
+  printf '\nRollback Blue/Green completado: v1 está activa.\n'
+  show_bluegreen_demo_status
+}
+
+rollback_canary() {
+  patch_version radar v1
+  wait_for_rollout_healthy radar
+  refresh_canary_port_forwards
+  verify_canary_version v1
+  printf '\nRollback Canary completado: v1 está estable.\n'
+  kubectl argo rollouts get rollout radar -n "$NAMESPACE"
 }
 
 guided_bluegreen_demo() {
@@ -212,34 +405,28 @@ guided_bluegreen_demo() {
   fi
 
   if ! grep -Fq '"version":"v1"' <<<"$active_info"; then
-    pause_for_enter 'El activo no está en v1. Se restaurará v1 para iniciar la demostración desde la versión base.'
+    printf 'Preparando v1 activa antes de la demostración...\n'
     patch_version radar-bluegreen v1
-    wait_for_service_version 8004 v1 'el preview Blue/Green'
-    kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
-    wait_for_service_version 8003 v1 'el servicio activo Blue/Green'
+    wait_for_rollout_healthy radar-bluegreen
+    refresh_bluegreen_port_forwards
+    verify_bluegreen_version v1
+    show_bluegreen_demo_status
+    countdown_before_transition 'v1 está activa; empezará la actualización automática a v2.'
   fi
 
-  pause_for_enter 'Inicio: v1 está activa. Se desplegará v2 en preview; revisa después el puerto 8004.'
+  printf '\nIniciando Blue/Green: v1 activa y preview -> v2 automática en ambos puertos.\n'
   patch_version radar-bluegreen v2
-  wait_for_service_version 8004 v2 'el preview Blue/Green'
-  printf '\nv1 sigue activa y v2 está lista en preview.\n'
+  wait_for_rollout_healthy radar-bluegreen
+  refresh_bluegreen_port_forwards
+  verify_bluegreen_version v2
+  printf '\nActualización completada: v2 está en activo y preview.\n'
   show_bluegreen_demo_status
-  pause_for_enter 'Comprueba MediForo v2 en el puerto 8004. Al continuar, promoveremos v2 al servicio activo.'
-
-  kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
-  wait_for_service_version 8003 v2 'el servicio activo Blue/Green'
-  printf '\nPromoción completada: v2 ahora está activa.\n'
-  show_bluegreen_demo_status
-  pause_for_enter 'Comprueba MediForo v2 en el puerto 8003. Al continuar, prepararemos el rollback a v1.'
+  countdown_before_transition 'Revisa v2 activa en 8003; después se preparará el rollback a v1.'
 
   patch_version radar-bluegreen v1
-  wait_for_service_version 8004 v1 'el preview Blue/Green para rollback'
-  printf '\nv2 sigue activa mientras v1 se prepara en preview.\n'
-  show_bluegreen_demo_status
-  pause_for_enter 'Comprueba que v1 está en preview y v2 sigue activa. Al continuar, promoveremos v1 como rollback.'
-
-  kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
-  wait_for_service_version 8003 v1 'el servicio activo Blue/Green después del rollback'
+  wait_for_rollout_healthy radar-bluegreen
+  refresh_bluegreen_port_forwards
+  verify_bluegreen_version v1
   printf '\nRollback completado: v1 volvió a quedar activa.\n'
   show_bluegreen_demo_status
 }
@@ -253,17 +440,20 @@ show_status() {
 show_menu() {
   printf '\n--- Demo Argo Rollouts (%s) ---\n' "$NAMESPACE"
   printf '1) Estado de ambos Rollouts, Services y Pods\n'
-  printf '2) Canary: lanzar v2 en preview (8002; v1 estable en 8001)\n'
-  printf '3) Canary: promover una etapa (repítelo para avanzar)\n'
-  printf '4) Canary: promover todas las etapas (--full)\n'
-  printf '5) Canary: abortar el lanzamiento\n'
-  printf '6) Restaurar la plantilla Canary a v1\n'
-  printf '7) Deshacer Canary a su revisión anterior (undo)\n'
-  printf '8) Blue/Green: lanzar v2 a preview (8004; activo v1 en 8003)\n'
-  printf '9) Blue/Green: promover preview al servicio activo\n'
-  printf '10) Blue/Green: abortar el lanzamiento\n'
-  printf '11) Restaurar la plantilla Blue/Green a v1\n'
-  printf '12) Demo guiada Blue/Green: v1 -> v2 -> promover -> rollback a v1\n'
+  printf '%s\n' '--- CANARY (CAMBIO AUTOMÁTICO) ---'
+  printf '2) Cambiar Canary a v2 y esperar el avance automático\n'
+  printf '3) Rollback Canary a v1\n'
+  printf '4) Mostrar el estado actual de Canary\n'
+  printf '5) Abortar Canary si sigue en progreso\n'
+  printf '%s\n' '--- BLUE/GREEN (CAMBIO AUTOMÁTICO) ---'
+  printf '6) Cambiar ambos puertos Blue/Green a v2 (8003 y 8004)\n'
+  printf '7) Rollback de ambos puertos Blue/Green a v1\n'
+  printf '8) Mostrar versiones Blue/Green actuales\n'
+  printf '9) Abortar Blue/Green si sigue en progreso\n'
+  printf '10) Demo automática Blue/Green: v1 -> v2 -> rollback v1\n'
+  printf '%s\n' '--- ESCENARIOS DE FALLO ---'
+  printf '11) Simular fallo de readiness en Canary v2 (rollback con opción 3)\n'
+  printf '12) Simular fallo de readiness en Blue/Green v2 (rollback con opción 7)\n'
   printf 'Web: Canary tráfico 8000 | estable 8001 | preview 8002\n'
   printf 'Web: Blue/Green activo 8003 | preview 8004\n'
   printf '0) Salir y cerrar los port-forward\n'
@@ -271,6 +461,13 @@ show_menu() {
 
 main() {
   local choice
+  if [[ "${1:-}" == "--yes" ]]; then
+    AUTO_CONFIRM=true
+  elif [[ "$#" -gt 0 ]]; then
+    printf 'Uso: bash scripts/demo-argo-rollouts.sh [--yes]\n' >&2
+    return 2
+  fi
+
   require_command kubectl
   require_command minikube
   require_command docker
@@ -305,47 +502,49 @@ main() {
         show_status
         ;;
       2)
-        printf '+ kubectl patch rollout radar (imagen y APP_VERSION v2)\n'
+        printf 'Actualizando Canary automáticamente a v2...\n'
         patch_version radar v2
+        wait_for_rollout_healthy radar
+        refresh_canary_port_forwards
+        verify_canary_version v2
+        kubectl argo rollouts get rollout radar -n "$NAMESPACE"
         ;;
       3)
-        printf '+ kubectl argo rollouts promote radar -n %s\n' "$NAMESPACE"
-        kubectl argo rollouts promote radar -n "$NAMESPACE"
+        rollback_canary
         ;;
       4)
-        printf '+ kubectl argo rollouts promote radar -n %s --full\n' "$NAMESPACE"
-        kubectl argo rollouts promote radar -n "$NAMESPACE" --full
+        kubectl argo rollouts get rollout radar -n "$NAMESPACE"
         ;;
       5)
         printf '+ kubectl argo rollouts abort radar -n %s\n' "$NAMESPACE"
         kubectl argo rollouts abort radar -n "$NAMESPACE"
         ;;
       6)
-        printf '+ kubectl patch rollout radar (imagen y APP_VERSION v1)\n'
-        patch_version radar v1
+        printf 'Actualizando Blue/Green automáticamente a v2 en activo y preview...\n'
+        patch_version radar-bluegreen v2
+        wait_for_rollout_healthy radar-bluegreen
+        refresh_bluegreen_port_forwards
+        verify_bluegreen_version v2
+        show_bluegreen_demo_status
         ;;
       7)
-        printf '+ kubectl argo rollouts undo radar -n %s\n' "$NAMESPACE"
-        kubectl argo rollouts undo radar -n "$NAMESPACE"
+        rollback_bluegreen
         ;;
       8)
-        printf '+ kubectl patch rollout radar-bluegreen (imagen y APP_VERSION v2)\n'
-        patch_version radar-bluegreen v2
+        show_bluegreen_demo_status
         ;;
       9)
-        printf '+ kubectl argo rollouts promote radar-bluegreen -n %s\n' "$NAMESPACE"
-        kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
-        ;;
-      10)
         printf '+ kubectl argo rollouts abort radar-bluegreen -n %s\n' "$NAMESPACE"
         kubectl argo rollouts abort radar-bluegreen -n "$NAMESPACE"
         ;;
+      10)
+        guided_bluegreen_demo
+        ;;
       11)
-        printf '+ kubectl patch rollout radar-bluegreen (imagen y APP_VERSION v1)\n'
-        patch_version radar-bluegreen v1
+        simulate_readiness_failure radar
         ;;
       12)
-        guided_bluegreen_demo
+        simulate_readiness_failure radar-bluegreen
         ;;
       0)
         break
