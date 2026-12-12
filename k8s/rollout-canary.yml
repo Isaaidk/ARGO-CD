@@ -25,9 +25,13 @@ spec:
               protocol: TCP
           env:
             - name: APP_VERSION
-              value: "v2"
+              value: "v1"
             - name: APP_MESSAGE
               value: "Taller Argo Rollouts: estrategia Canary. :D"
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           resources:
             requests:
               cpu: 100m

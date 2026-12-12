@@ -39,7 +39,11 @@ ligeramente por el balanceador de Kubernetes.
 ## Archivos
 
 - `app/`: aplicación Express que muestra hostname y `APP_VERSION`; la página,
-  `/api/info` y `/healthz` sirven para validar cada réplica.
+  `/api/info` y `/healthz` sirven para validar cada réplica. El panel consulta y
+  distingue el estado de los cinco Services Canary y Blue/Green.
+- `scripts/demo-argo-rollouts.sh`: asistente interactivo para levantar la
+  demostración en Minikube y ejecutar las promociones, pausas, abortos y
+  reversiones desde la terminal.
 - `k8s/rollout-canary.yml`: Rollout `radar`, cinco réplicas y pasos de 20%,
   con pausas temporizadas de un minuto seguidas de una pausa manual.
 - `k8s/rollout-bluegreen.yml`: Rollout `radar-bluegreen`, que conserva el
@@ -51,6 +55,54 @@ ligeramente por el balanceador de Kubernetes.
   Ignora únicamente el hash de ReplicaSet que el controlador añade a los
   selectores de los Services.
 - `INFORME.md`: plantilla del informe de este taller y lista de evidencias.
+
+## Demo guiada con Enter
+
+Para una demostración local aislada, ejecuta desde la raíz del repositorio:
+
+```bash
+bash scripts/demo-argo-rollouts.sh
+```
+
+Requiere Docker en ejecución, Minikube, `kubectl` y `curl`. El asistente
+pregunta antes de cada paso: inicia Minikube si hace falta, instala Argo
+Rollouts y su complemento, construye las etiquetas locales `v1` y `v2`, y
+aplica los manifiestos en el namespace `radar-demo` (personalizable con
+`ROLLOUTS_NAMESPACE`). Las etiquetas locales se construyen desde el mismo
+código; `APP_VERSION` permite observar los cambios de revisión. No publica
+imágenes, no crea commits y no modifica la aplicación de Argo CD del namespace
+`radar`.
+
+El overlay de esta demo convierte `radar` en `ClusterIP` (evita el NodePort
+30080 que ya usa el despliegue GitOps) y reduce las solicitudes de CPU de los
+Rollouts para que las cinco réplicas Canary quepan en Minikube.
+
+Al terminar la preparación, el menú permite iniciar y promover cada estrategia,
+avanzar Canary paso a paso o con `--full`, abortar y restaurar revisiones.
+Mantiene abiertos los cinco Services en los puertos 8000–8004, el panel web en
+`http://localhost:8000` y el Dashboard oficial de Argo Rollouts en
+`http://localhost:3100/rollouts`; pulsa `0` para cerrar los port-forward. En Codespaces,
+abre los puertos 8000–8004 y 3100 en la pestaña **Ports**.
+
+| Puerto | Qué muestra |
+|---|---|
+| `8000` | Panel con el estado de los cinco servicios y el tráfico Canary |
+| `8001` | Servicio estable Canary |
+| `8002` | Vista previa Canary |
+| `8003` | Servicio activo Blue/Green |
+| `8004` | Vista previa Blue/Green |
+| `3100` | Dashboard oficial de Argo Rollouts: estado, pasos y pausas |
+
+El panel web muestra la respuesta de cada servicio: `radar` (tráfico Canary),
+`radar-stable`, `radar-canary-preview`, `radar-bluegreen` (activo) y
+`radar-bluegreen-preview`. Cada tarjeta indica estrategia, función, versión,
+pod y comando `port-forward`. El Dashboard de Rollouts expone además el estado
+del rollout, los pasos, las pausas y las promociones.
+
+La demo aplica los Rollouts directamente con `kubectl` en `radar-demo`. Si
+Argo CD ya gestiona esos mismos recursos, no uses el mismo namespace: la
+sincronización GitOps puede revertir cambios hechos por el menú. El flujo
+GitOps documentado abajo continúa usando el namespace `radar`.
 
 ## Preparación en el entorno de trabajo
 

@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../rollout-canary.yml
+  - ../rollout-bluegreen.yml
+  - ../service.yml
+
+patches:
+  - target:
+      version: v1
+      kind: Service
+      name: radar
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: ClusterIP
+      - op: remove
+        path: /spec/ports/0/nodePort
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Rollout
+      name: radar
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 25m
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Rollout
+      name: radar-bluegreen
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 25m

@@ -26,8 +26,76 @@ test('la página identifica el pod y la versión', async () => {
 
   assert.equal(response.status, 200);
   assert.match(html, /Radar de réplicas/);
+  assert.match(html, /Servicios de Argo Rollouts/);
+  assert.match(html, /Actualizar servicios/);
   assert.ok(html.includes(os.hostname()));
   assert.ok(html.includes(require('./package.json').version));
+});
+
+test('el panel devuelve el estado diferenciado de los cinco Services', async () => {
+  const originalFetch = global.fetch;
+  const requestedUrls = [];
+
+  global.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    const serviceName = new URL(url).hostname.split('.')[0];
+    return new Response(JSON.stringify({
+      hostname: `${serviceName}-pod`,
+      version: serviceName.includes('bluegreen') ? 'v2' : 'v1',
+      message: 'ok'
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const response = await originalFetch(`${baseUrl}/api/services`);
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(body.namespace, 'radar');
+    assert.deepEqual(body.services.map((service) => service.name), [
+      'radar',
+      'radar-stable',
+      'radar-canary-preview',
+      'radar-bluegreen',
+      'radar-bluegreen-preview'
+    ]);
+    assert.ok(body.services.every((service) => service.available));
+    assert.equal(body.services[2].strategy, 'Canary');
+    assert.equal(body.services[2].version, 'v1');
+    assert.equal(body.services[4].strategy, 'Blue/Green');
+    assert.equal(body.services[4].version, 'v2');
+    assert.equal(requestedUrls.length, 5);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('el panel informa cuando un Service no está disponible', async () => {
+  const originalFetch = global.fetch;
+
+  global.fetch = async (url) => {
+    const serviceName = new URL(url).hostname.split('.')[0];
+    if (serviceName === 'radar-canary-preview') {
+      return new Response('no disponible', { status: 503 });
+    }
+
+    return new Response(JSON.stringify({ hostname: 'pod', version: 'v1' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+  };
+
+  try {
+    const response = await originalFetch(`${baseUrl}/api/services`);
+    const body = await response.json();
+    const preview = body.services.find((service) => service.name === 'radar-canary-preview');
+
+    assert.equal(response.status, 200);
+    assert.equal(preview.available, false);
+    assert.equal(preview.error, 'HTTP 503');
+  } finally {
+    global.fetch = originalFetch;
+  }
 });
 
 test('el endpoint de salud responde correctamente', async () => {
