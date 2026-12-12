@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 const os = require('node:os');
 const app = require('./server');
+const resolveReleaseVariant = require('./release');
 
 let server;
 let baseUrl;
@@ -20,16 +21,55 @@ after(async () => {
   });
 });
 
-test('la página identifica el pod y la versión', async () => {
+test('la página presenta el foro y el estado de los servicios', async () => {
   const response = await fetch(baseUrl);
   const html = await response.text();
 
   assert.equal(response.status, 200);
-  assert.match(html, /Radar de réplicas/);
-  assert.match(html, /Servicios de Argo Rollouts/);
-  assert.match(html, /Actualizar servicios/);
-  assert.ok(html.includes(os.hostname()));
-  assert.ok(html.includes(require('./package.json').version));
+  assert.match(html, /MediForo/);
+  assert.match(html, /Debates recientes/);
+  assert.match(html, /Tráfico gradual/);
+  assert.match(html, /Cambio por promoción/);
+  assert.match(html, /radar-canary-preview/);
+  assert.match(html, /radar-bluegreen-preview/);
+  assert.match(html, /Servicios de la plataforma/);
+  assert.match(html, /src="\/app\.js"/);
+  assert.match(html, /\/api\/info/);
+  assert.match(html, /id="services"/);
+  assert.match(html, /No ingreses datos identificables/);
+});
+
+test('la página sirve los recursos estáticos del foro', async () => {
+  const [stylesResponse, appResponse] = await Promise.all([
+    fetch(`${baseUrl}/styles.css`),
+    fetch(`${baseUrl}/app.js`)
+  ]);
+  const [styles, script] = await Promise.all([stylesResponse.text(), appResponse.text()]);
+
+  assert.equal(stylesResponse.status, 200);
+  assert.match(styles, /\.discussion-card/);
+  assert.match(styles, /body\[data-release="v2"\]/);
+  assert.equal(appResponse.status, 200);
+  assert.match(script, /function renderDiscussions/);
+  assert.match(script, /savedDiscussionIds/);
+  assert.match(script, /applyReleaseVariant/);
+});
+
+test('la información de réplica expone hostname y versión', async () => {
+  const response = await fetch(`${baseUrl}/api/info`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.hostname, os.hostname());
+  assert.equal(body.version, require('./package.json').version);
+  assert.equal(body.releaseVariant, 'v1');
+});
+
+test('resuelve las variantes v1 y v2 desde la versión de despliegue', () => {
+  assert.equal(resolveReleaseVariant('v1'), 'v1');
+  assert.equal(resolveReleaseVariant('v2'), 'v2');
+  assert.equal(resolveReleaseVariant('2.0.0'), 'v2');
+  assert.equal(resolveReleaseVariant('1.0.0'), 'v1');
 });
 
 test('el panel devuelve el estado diferenciado de los cinco Services', async () => {

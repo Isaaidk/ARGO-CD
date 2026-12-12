@@ -25,7 +25,7 @@ spec:
               protocol: TCP
           env:
             - name: APP_VERSION
-              value: "v4"
+              value: "v1"
             - name: APP_MESSAGE
               value: "Taller Argo Rollouts: estrategia Blue/Green."
             - name: POD_NAMESPACE

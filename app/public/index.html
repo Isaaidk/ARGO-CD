@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <title>MediForo | Comunidad médica</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MediForo, inicio">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span>MediForo<span class="brand-dot">.</span><small>COMUNIDAD MÉDICA</small></span>
+    </a>
+    <nav class="main-nav" aria-label="Navegación principal">
+      <a class="nav-link active" href="#debates">Debates</a>
+      <a class="nav-link" href="#estrategias">Canary / Blue-Green</a>
+      <a class="nav-link" href="#especialidades">Especialidades</a>
+      <a class="nav-link" href="#servicios">Plataforma</a>
+    </nav>
+    <div class="profile-chip">
+      <span class="profile-avatar">DM</span>
+      <span><strong>Perfil demo</strong><small>Profesional de salud</small></span>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="welcome-row">
+      <div>
+        <p class="eyebrow">ESPACIO DE INTERCAMBIO PROFESIONAL</p>
+        <h1>El conocimiento crece cuando <span>se comparte.</span></h1>
+        <p class="welcome-copy">Conversa con colegas, explora ideas y comparte experiencias en una comunidad creada para profesionales de la salud.</p>
+      </div>
+      <button class="button button-primary" id="open-topic" type="button">
+        <span aria-hidden="true">＋</span> Iniciar un debate
+      </button>
+    </section>
+
+    <section class="demo-notice" aria-label="Aviso de demostración">
+      <span class="notice-icon" aria-hidden="true">i</span>
+      <p><strong>Entorno de demostración.</strong> Los debates son ficticios y solo duran durante esta sesión. No ingreses datos identificables ni información real de pacientes. Este foro no sustituye los canales clínicos institucionales.</p>
+    </section>
+
+    <section class="hero-panel" aria-label="Resumen de la comunidad">
+      <div class="hero-copy">
+        <span class="hero-kicker"><span class="live-dot"></span> COMUNIDAD ACTIVA <span class="release-pill" id="release-pill">VERSIÓN —</span></span>
+        <h2>Una comunidad para aprender en equipo</h2>
+        <p>Encuentra conversaciones por especialidad y aporta una perspectiva profesional.</p>
+        <a class="hero-link" href="#debates">Explorar conversaciones <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="hero-stats">
+        <div><strong>04</strong><span>debates de ejemplo</span></div>
+        <div><strong>04</strong><span>especialidades</span></div>
+        <div><strong id="app-version">—</strong><span>versión desplegada</span></div>
+      </div>
+      <div class="hero-decoration" aria-hidden="true"><span>+</span><span>+</span><span>+</span></div>
+    </section>
+
+    <section class="v2-feature" id="v2-feature" hidden aria-label="Novedades de MediForo versión 2">
+      <div>
+        <span class="feature-mark" aria-hidden="true">★</span>
+        <div>
+          <p class="eyebrow">NOVEDAD DE MEDIFORO V2</p>
+          <h2>Guarda debates para volver a ellos</h2>
+          <p>La versión 2 permite guardar conversaciones en esta sesión de demostración.</p>
+        </div>
+      </div>
+      <button class="button button-secondary" id="toggle-saved" type="button" aria-pressed="false">Ver guardados</button>
+    </section>
+
+    <section class="strategy-section" id="estrategias" aria-labelledby="strategies-title">
+      <div class="strategy-heading">
+        <p class="eyebrow">ENTREGAS PROGRESIVAS</p>
+        <h2 id="strategies-title">Dos estrategias, una misma aplicación</h2>
+        <p>Compara qué versión recibe tráfico y cuándo cambia la versión activa.</p>
+      </div>
+      <div class="strategy-grid">
+        <article class="strategy-card canary-strategy">
+          <div class="strategy-card-heading">
+            <span class="strategy-icon">C</span>
+            <div><span class="strategy-label">CANARY</span><h3>Tráfico gradual</h3></div>
+          </div>
+          <p class="strategy-description">La versión candidata recibe tráfico en pasos; la estable sigue atendiendo parte de las solicitudes durante la validación.</p>
+          <div class="canary-steps" aria-label="Etapas Canary configuradas">
+            <span>20%</span><i></i><span>40%</span><i></i><span>60%</span><i></i><span>80%</span><i></i><span>100%</span>
+          </div>
+          <div class="strategy-services">
+            <div><span>Estable <code>radar-stable</code></span><strong id="canary-stable-version">Consultando…</strong></div>
+            <div><span>Candidata <code>radar-canary-preview</code></span><strong id="canary-preview-version">Consultando…</strong></div>
+          </div>
+          <p class="strategy-live" id="canary-summary" aria-live="polite">Consultando los Services Canary…</p>
+          <p class="strategy-footnote">Valida cada pausa; puedes abortar o restaurar la revisión estable.</p>
+        </article>
+
+        <article class="strategy-card bluegreen-strategy">
+          <div class="strategy-card-heading">
+            <span class="strategy-icon">B/G</span>
+            <div><span class="strategy-label">BLUE / GREEN</span><h3>Cambio por promoción</h3></div>
+          </div>
+          <p class="strategy-description">La versión activa conserva el tráfico mientras la nueva versión se valida aparte en preview.</p>
+          <div class="bluegreen-flow">
+            <div><span>ACTIVO</span><code>radar-bluegreen</code><strong id="bluegreen-active-version">Consultando…</strong></div>
+            <span class="promotion-arrow" aria-label="promoción manual">→<small>PROMOVER</small></span>
+            <div><span>PREVIEW</span><code>radar-bluegreen-preview</code><strong id="bluegreen-preview-version">Consultando…</strong></div>
+          </div>
+          <p class="strategy-live" id="bluegreen-summary" aria-live="polite">Consultando los Services Blue/Green…</p>
+          <p class="strategy-footnote">La promoción cambia el servicio activo; para volver, despliega y promueve la revisión anterior.</p>
+        </article>
+      </div>
+    </section>
+
+    <div class="content-grid">
+      <section class="forum-column" id="debates" aria-labelledby="debates-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">CONVERSACIONES ENTRE COLEGAS</p>
+            <h2 id="debates-title">Debates recientes</h2>
+          </div>
+          <label class="search-box">
+            <span aria-hidden="true">⌕</span>
+            <input id="search" type="search" placeholder="Buscar debates..." aria-label="Buscar debates">
+          </label>
+        </div>
+
+        <div class="filter-row" id="filters" aria-label="Filtrar por especialidad">
+          <button class="filter-chip selected" type="button" data-category="Todos">Todos</button>
+          <button class="filter-chip" type="button" data-category="Medicina interna">Medicina interna</button>
+          <button class="filter-chip" type="button" data-category="Cardiología">Cardiología</button>
+          <button class="filter-chip" type="button" data-category="Urgencias">Urgencias</button>
+          <button class="filter-chip" type="button" data-category="Calidad asistencial">Calidad asistencial</button>
+        </div>
+
+        <div class="discussion-list" id="discussion-list" aria-live="polite"></div>
+        <p class="empty-state" id="empty-state" hidden>No encontramos debates con esos filtros. Prueba otra búsqueda o especialidad.</p>
+      </section>
+
+      <aside class="right-column">
+        <section class="side-card specialties-card" id="especialidades" aria-labelledby="specialties-title">
+          <div class="side-heading">
+            <div><p class="eyebrow">ENCUENTRA TU ESPACIO</p><h2 id="specialties-title">Especialidades</h2></div>
+            <span class="heading-icon" aria-hidden="true">⌘</span>
+          </div>
+          <button class="specialty-row" type="button" data-specialty="Medicina interna"><span class="specialty-icon mint">MI</span><span><strong>Medicina interna</strong><small>12 conversaciones</small></span><span class="row-arrow">›</span></button>
+          <button class="specialty-row" type="button" data-specialty="Cardiología"><span class="specialty-icon rose">CA</span><span><strong>Cardiología</strong><small>8 conversaciones</small></span><span class="row-arrow">›</span></button>
+          <button class="specialty-row" type="button" data-specialty="Urgencias"><span class="specialty-icon amber">UR</span><span><strong>Urgencias</strong><small>6 conversaciones</small></span><span class="row-arrow">›</span></button>
+          <button class="specialty-row" type="button" data-specialty="Calidad asistencial"><span class="specialty-icon blue">CA</span><span><strong>Calidad asistencial</strong><small>4 conversaciones</small></span><span class="row-arrow">›</span></button>
+          <button class="text-link" type="button" data-category="Todos">Ver todas las conversaciones <span aria-hidden="true">→</span></button>
+        </section>
+
+        <section class="side-card guidelines-card">
+          <span class="guidelines-icon" aria-hidden="true">✓</span>
+          <p class="eyebrow">CONVIVENCIA</p>
+          <h2>Un espacio respetuoso</h2>
+          <p>Comparte conocimiento con respeto, protege la privacidad y mantén las conversaciones dentro de un contexto educativo.</p>
+          <span class="guidelines-tag">Privacidad primero</span>
+        </section>
+      </aside>
+    </div>
+
+    <section class="platform-section" id="servicios" aria-labelledby="services-title">
+      <div class="platform-heading">
+        <div>
+          <p class="eyebrow">ESTADO TÉCNICO EN VIVO</p>
+          <h2 id="services-title">Servicios de la plataforma</h2>
+          <p>Vista de los Services de Kubernetes que atienden esta aplicación durante la demostración de Canary y Blue/Green.</p>
+        </div>
+        <button class="button button-secondary" id="refresh-services" type="button">↻ Actualizar</button>
+      </div>
+      <p class="service-summary" id="services-message" aria-live="polite">Consultando los servicios…</p>
+      <div class="service-grid" id="services" aria-live="polite"></div>
+      <div class="runtime-note">
+        <span>Ejecutándose en <strong id="pod-name">consultando réplica…</strong></span>
+        <span>Namespace: <strong id="namespace">—</strong></span>
+        <a href="/stress?seconds=5">Generar carga para el HPA ↗</a>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>MediForo <span class="brand-dot">·</span> Aplicación demostrativa para Argo Rollouts</span>
+      <a href="/api/info">Información de esta réplica</a>
+    </footer>
+  </main>
+
+  <dialog class="topic-dialog" id="topic-dialog" aria-labelledby="dialog-title">
+    <form id="topic-form">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">COMUNIDAD MEDIFORO</p><h2 id="dialog-title">Iniciar un debate</h2></div>
+        <button class="icon-button" id="close-dialog" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <p class="dialog-note">Escribe un tema educativo ficticio. No incluyas datos personales ni información identificable de pacientes.</p>
+      <label class="form-field">Título del debate
+        <input id="topic-title" name="title" maxlength="120" required placeholder="¿Qué tema te gustaría conversar?">
+      </label>
+      <label class="form-field">Especialidad
+        <select id="topic-category" name="category">
+          <option>Medicina interna</option>
+          <option>Cardiología</option>
+          <option>Urgencias</option>
+          <option>Calidad asistencial</option>
+        </select>
+      </label>
+      <label class="form-field">Contexto para la conversación
+        <textarea id="topic-body" name="body" rows="4" maxlength="600" required placeholder="Comparte el contexto general del tema, sin datos reales de pacientes."></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button class="button button-secondary" id="cancel-dialog" type="button">Cancelar</button>
+        <button class="button button-primary" type="submit">Publicar en esta sesión</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

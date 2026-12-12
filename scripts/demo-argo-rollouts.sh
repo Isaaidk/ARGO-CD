@@ -179,6 +179,71 @@ patch_version() {
   ]"
 }
 
+wait_for_service_version() {
+  local port="$1"
+  local expected_version="$2"
+  local description="$3"
+  local attempt
+  for ((attempt = 0; attempt < 300; attempt++)); do
+    if curl --silent --fail "http://127.0.0.1:$port/api/info" \
+      | grep -Fq "\"version\":\"$expected_version\""; then
+      return 0
+    fi
+    sleep 1
+  done
+  printf 'El servicio %s no mostró %s en el puerto %s después de 300 segundos.\n' \
+    "$description" "$expected_version" "$port" >&2
+  return 1
+}
+
+show_bluegreen_demo_status() {
+  printf '\nBlue/Green activo (puerto 8003): '
+  curl --fail --silent http://127.0.0.1:8003/api/info
+  printf 'Blue/Green preview (puerto 8004): '
+  curl --fail --silent http://127.0.0.1:8004/api/info
+  kubectl argo rollouts get rollout radar-bluegreen -n "$NAMESPACE"
+}
+
+guided_bluegreen_demo() {
+  local active_info
+  if ! active_info="$(curl --fail --silent http://127.0.0.1:8003/api/info)"; then
+    printf 'No se pudo consultar el servicio activo Blue/Green en el puerto 8003.\n' >&2
+    return 1
+  fi
+
+  if ! grep -Fq '"version":"v1"' <<<"$active_info"; then
+    pause_for_enter 'El activo no está en v1. Se restaurará v1 para iniciar la demostración desde la versión base.'
+    patch_version radar-bluegreen v1
+    wait_for_service_version 8004 v1 'el preview Blue/Green'
+    kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
+    wait_for_service_version 8003 v1 'el servicio activo Blue/Green'
+  fi
+
+  pause_for_enter 'Inicio: v1 está activa. Se desplegará v2 en preview; revisa después el puerto 8004.'
+  patch_version radar-bluegreen v2
+  wait_for_service_version 8004 v2 'el preview Blue/Green'
+  printf '\nv1 sigue activa y v2 está lista en preview.\n'
+  show_bluegreen_demo_status
+  pause_for_enter 'Comprueba MediForo v2 en el puerto 8004. Al continuar, promoveremos v2 al servicio activo.'
+
+  kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
+  wait_for_service_version 8003 v2 'el servicio activo Blue/Green'
+  printf '\nPromoción completada: v2 ahora está activa.\n'
+  show_bluegreen_demo_status
+  pause_for_enter 'Comprueba MediForo v2 en el puerto 8003. Al continuar, prepararemos el rollback a v1.'
+
+  patch_version radar-bluegreen v1
+  wait_for_service_version 8004 v1 'el preview Blue/Green para rollback'
+  printf '\nv2 sigue activa mientras v1 se prepara en preview.\n'
+  show_bluegreen_demo_status
+  pause_for_enter 'Comprueba que v1 está en preview y v2 sigue activa. Al continuar, promoveremos v1 como rollback.'
+
+  kubectl argo rollouts promote radar-bluegreen -n "$NAMESPACE"
+  wait_for_service_version 8003 v1 'el servicio activo Blue/Green después del rollback'
+  printf '\nRollback completado: v1 volvió a quedar activa.\n'
+  show_bluegreen_demo_status
+}
+
 show_status() {
   kubectl argo rollouts get rollout radar -n "$NAMESPACE"
   kubectl argo rollouts get rollout radar-bluegreen -n "$NAMESPACE"
@@ -188,16 +253,19 @@ show_status() {
 show_menu() {
   printf '\n--- Demo Argo Rollouts (%s) ---\n' "$NAMESPACE"
   printf '1) Estado de ambos Rollouts, Services y Pods\n'
-  printf '2) Iniciar Canary v2\n'
-  printf '3) Promover Canary una etapa\n'
-  printf '4) Promover Canary hasta el final (--full)\n'
-  printf '5) Abortar Canary\n'
+  printf '2) Canary: lanzar v2 en preview (8002; v1 estable en 8001)\n'
+  printf '3) Canary: promover una etapa (repítelo para avanzar)\n'
+  printf '4) Canary: promover todas las etapas (--full)\n'
+  printf '5) Canary: abortar el lanzamiento\n'
   printf '6) Restaurar la plantilla Canary a v1\n'
   printf '7) Deshacer Canary a su revisión anterior (undo)\n'
-  printf '8) Iniciar Blue/Green v2 (queda en preview)\n'
-  printf '9) Promover Blue/Green\n'
-  printf '10) Abortar Blue/Green\n'
+  printf '8) Blue/Green: lanzar v2 a preview (8004; activo v1 en 8003)\n'
+  printf '9) Blue/Green: promover preview al servicio activo\n'
+  printf '10) Blue/Green: abortar el lanzamiento\n'
   printf '11) Restaurar la plantilla Blue/Green a v1\n'
+  printf '12) Demo guiada Blue/Green: v1 -> v2 -> promover -> rollback a v1\n'
+  printf 'Web: Canary tráfico 8000 | estable 8001 | preview 8002\n'
+  printf 'Web: Blue/Green activo 8003 | preview 8004\n'
   printf '0) Salir y cerrar los port-forward\n'
 }
 
@@ -275,6 +343,9 @@ main() {
       11)
         printf '+ kubectl patch rollout radar-bluegreen (imagen y APP_VERSION v1)\n'
         patch_version radar-bluegreen v1
+        ;;
+      12)
+        guided_bluegreen_demo
         ;;
       0)
         break

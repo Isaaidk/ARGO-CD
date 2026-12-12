@@ -38,9 +38,15 @@ ligeramente por el balanceador de Kubernetes.
 
 ## Archivos
 
-- `app/`: aplicación Express que muestra hostname y `APP_VERSION`; la página,
-  `/api/info` y `/healthz` sirven para validar cada réplica. El panel consulta y
-  distingue el estado de los cinco Services Canary y Blue/Green.
+- `app/`: foro médico demostrativo construido con Express. Incluye debates de
+  ejemplo, filtros por especialidad y un panel en vivo con el estado de los
+  cinco Services Canary y Blue/Green. `/api/info` identifica la réplica y
+  `/healthz` valida su disponibilidad. Los debates no se guardan y son solo
+  contenido de muestra: no ingreses datos reales ni identificables de pacientes.
+  `APP_VERSION=v1` muestra la experiencia base; `APP_VERSION=v2` activa un tema
+  actualizado y la función de guardar debates durante la sesión. La página
+  compara Canary (tráfico gradual) y Blue/Green (preview y promoción manual)
+  con las versiones activas de sus Services.
 - `scripts/demo-argo-rollouts.sh`: asistente interactivo para levantar la
   demostración en Minikube y ejecutar las promociones, pausas, abortos y
   reversiones desde la terminal.
@@ -69,7 +75,8 @@ pregunta antes de cada paso: inicia Minikube si hace falta, instala Argo
 Rollouts y su complemento, construye las etiquetas locales `v1` y `v2`, y
 aplica los manifiestos en el namespace `radar-demo` (personalizable con
 `ROLLOUTS_NAMESPACE`). Las etiquetas locales se construyen desde el mismo
-código; `APP_VERSION` permite observar los cambios de revisión. No publica
+código; `APP_VERSION` selecciona la experiencia v1 o v2 para distinguir cada
+revisión durante la demo. No publica
 imágenes, no crea commits y no modifica la aplicación de Argo CD del namespace
 `radar`.
 
@@ -79,6 +86,12 @@ Rollouts para que las cinco réplicas Canary quepan en Minikube.
 
 Al terminar la preparación, el menú permite iniciar y promover cada estrategia,
 avanzar Canary paso a paso o con `--full`, abortar y restaurar revisiones.
+Para presentar Blue/Green de principio a fin, elige la opción `12`: el script
+deja v1 activa, despliega v2 en preview, espera a que responda, promueve v2 y
+después vuelve a v1 mediante otra preview y promoción. Pulsa Enter en cada
+pausa para que se puedan comparar las versiones en el navegador. Para Canary,
+usa `2` para lanzar v2, abre el preview en 8002 y promueve una etapa con `3`
+(o completa el despliegue con `4`); `5` aborta y `6` restaura v1.
 Mantiene abiertos los cinco Services en los puertos 8000–8004, el panel web en
 `http://localhost:8000` y el Dashboard oficial de Argo Rollouts en
 `http://localhost:3100/rollouts`; pulsa `0` para cerrar los port-forward. En Codespaces,
